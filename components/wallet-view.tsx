@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { LinkedIdentityView } from "@/components/identity"
 import type { LinkedIdentity } from "@/components/identity"
+import { walletIdentityImageBase } from "@/lib/identity"
 import { useRouter } from "next/navigation"
 
 interface WalletViewProps {
@@ -27,9 +28,7 @@ export function WalletView({ wallet, showDetails = true, showIdentity = true, id
   const walletMobile = walletData.mobile || "N/A"
   const isActive = walletData.active !== false
   const identityRef = walletData?.identityLink?.identityRef
-  const imageBase = identityRef
-    ? `/api/proxy/agent/identities/${encodeURIComponent(String(identityRef))}/document-image`
-    : undefined
+  const imageBase = walletIdentityImageBase(identityRef)
 
   return (
     <Card>

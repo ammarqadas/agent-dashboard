@@ -3,36 +3,10 @@
 import { FileImage, UserRound } from "lucide-react"
 import { IdentityImageGallery } from "./identity-images"
 import { IdentityImageSlot, StoredIdentityImage } from "./types"
-
-export type LinkedIdentityAttachmentFile = {
-  slot: string
-  status: string
-}
-
-export type LinkedIdentityAttachment = {
-  id: string
-  identityId?: string
-  attachmentType: "national" | "passport" | "business_license"
-  number: string | null
-  issueDate: string | null
-  expiryDate: string | null
-  issuePlace: string | null
-  files: LinkedIdentityAttachmentFile[]
-  createdAt?: string
-  status?: "pending" | "verified" | "rejected" | "superseded"
-}
-
-export type LinkedIdentity = {
-  id: string
-  fullName: string
-  mobile?: string
-  address?: string | null
-  dateOfBirth?: string | null
-  gender?: 'male' | 'female' | null
-  status?: "pending" | "verified" | "rejected"
-  documentRef?: string | null
-  attachments?: LinkedIdentityAttachment[]
-}
+import { linkedIdentityDocument } from "@/lib/identity"
+import type { LinkedIdentity } from "@/lib/identity"
+export { linkedIdentityDocument } from "@/lib/identity"
+export type { LinkedIdentity, LinkedIdentityAttachment, LinkedIdentityAttachmentFile } from "@/lib/identity"
 
 const TYPE_LABELS = { national: "بطاقة شخصية", passport: "جواز سفر" }
 
@@ -51,18 +25,6 @@ function displayDate(value?: string) {
   return Number.isNaN(date.getTime()) ? value.slice(0, 10) : date.toISOString().slice(0, 10)
 }
 
-export function linkedIdentityDocument(identity?: LinkedIdentity | null): LinkedIdentityAttachment | null {
-  if (!identity?.attachments?.length) return null
-  const documents = identity.attachments.filter(
-    attachment => attachment.attachmentType === "national" || attachment.attachmentType === "passport"
-  )
-  if (identity.documentRef) {
-    const linked = documents.find(attachment => attachment.id === identity.documentRef)
-    if (linked) return linked
-  }
-  return documents[0] || null
-}
-
 function imageUrl(imageBase: string, slot: IdentityImageSlot, variant: "thumbnail" | "full") {
   const separator = imageBase.includes("?") ? "&" : "?"
   return `${imageBase}${separator}slot=${slot}&variant=${variant}`
@@ -74,10 +36,9 @@ export function linkedIdentityImages(identity?: LinkedIdentity | null, imageBase
   const labels: Record<IdentityImageSlot, string> = {
     front: "صورة الهوية (أمام)",
     back: "صورة الهوية (خلف)",
-    selfie: "صورة سيلفي",
   }
   return document.files.flatMap(file => {
-    if (file.status !== "available" || !["front", "back", "selfie"].includes(file.slot)) return []
+    if (file.status !== "available" || !["front", "back"].includes(file.slot)) return []
     const slot = file.slot as IdentityImageSlot
     return [{
       slot,

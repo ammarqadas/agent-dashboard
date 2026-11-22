@@ -37,6 +37,9 @@ export default function WalletDetailPage() {
     identityRequest.current = controller
     const identityRef = walletData.identityLink?.identityRef
     setIdentityError("")
+    if (walletData.identity) {
+      setIdentity(walletData.identity); setIsIdentityLoading(false); return
+    }
     if (!identityRef) {
       setIdentity(null)
       setIsIdentityLoading(false)
@@ -52,7 +55,7 @@ export default function WalletDetailPage() {
         setIdentityError(response.message || "تعذر تحميل وثيقة الهوية")
         return
       }
-      setIdentity({ ...linked, documentRef: linked.documentRef || walletData.identityLink.documentRef || null })
+      setIdentity(linked)
     } catch {
       if (!controller.signal.aborted) setIdentityError("تعذر تحميل وثيقة الهوية")
     } finally {
@@ -100,10 +103,11 @@ export default function WalletDetailPage() {
 
   const identitySaved = useCallback((result: WalletIdentitySaveResult) => {
     if (!mounted.current || result.walletId !== currentWalletId.current) return
-    setWallet((previous: any) => ({ ...previous, identityLink: result.identityLink }))
+    setWallet((previous: any) => ({ ...previous, identityLink: result.identityLink,identity: result.identity }))
     setIdentity(result.identity)
     setIdentityError("")
-  }, [])
+    void loadWallet()
+  }, [loadWallet])
 
   const activate = async () => {
     if (!wallet || documentDirty || documentBusy || isIdentityLoading) return
@@ -163,7 +167,10 @@ export default function WalletDetailPage() {
         <CardContent className="space-y-3">
           {!wallet.identityLink?.identityRef && <p className="text-sm text-muted-foreground">سجّل هوية العميل قبل تفعيل المحفظة.</p>}
           {documentDirty && <p className="text-sm text-muted-foreground">احفظ التعديلات أو تراجع عنها قبل التفعيل.</p>}
-          <Button onClick={activate} disabled={activating || !wallet.identityLink?.identityRef || isIdentityLoading || Boolean(identityError) || documentBusy || documentDirty}>{activating && <Loader2 className="ml-2 h-4 w-4 animate-spin" />}تفعيل المحفظة</Button>
+          {wallet.registration?.nameMismatch && <p role="status" className="text-sm text-amber-700">اختلاف في الاسم — تتم المراجعة عند التفعيل</p>}
+          {wallet.registration?.documentExpired && <p role="status" className="text-sm text-amber-700">الوثيقة منتهية الصلاحية — يلزم قرار المسؤول قبل التفعيل.</p>}
+          {wallet.registration?.returnReason && <p className="text-sm text-amber-700">أُعيد للتصحيح: {wallet.registration.returnReason}</p>}
+           <Button onClick={activate} disabled={activating || !wallet.identityLink?.identityRef || wallet.registration?.canActivate === false || isIdentityLoading || Boolean(identityError) || documentBusy || documentDirty}>{activating && <Loader2 className="ml-2 h-4 w-4 animate-spin" />}تفعيل المحفظة</Button>
         </CardContent>
       </Card>}
     </div>

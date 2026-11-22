@@ -61,11 +61,10 @@ export function walletIdentitySaveFields(before: WalletIdentityForm, after: Wall
   if (!options.hasIdentity) {
     if (after.fullName.trim().length < 2) throw new Error('أدخل الاسم الكامل')
     fields.fullName = after.fullName.trim()
-    if (!options.hasImages) throw new Error('ارفع صورتي الوجه الأمامي والخلفي لتسجيل الهوية')
   }
   const typeChanged = before.type !== after.type
   if (!options.hasImages && (typeChanged || (!options.hasDocument && Object.keys(document).length))) {
-    throw new Error('إنشاء وثيقة أو تغيير نوعها يتطلب رفع صورتي الوجه الأمامي والخلفي')
+    throw new Error('إنشاء وثيقة يتطلب صورة الوجه الأمامي')
   }
   if (options.hasImages) {
     if (!after.idNumber.trim()) throw new Error('أدخل رقم الوثيقة')

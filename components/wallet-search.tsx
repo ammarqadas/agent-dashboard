@@ -65,6 +65,7 @@ export function WalletSearch() {
           toast.success("تم العثور على المحفظة", label ? { description: label } : undefined)
           const identityRef = walletData?.identityLink?.identityRef
           if (identityRef) {
+            if (Object.hasOwn(walletData,'identity')) { setIdentity(walletData.identity || null); return }
             setIsIdentityLoading(true)
             const identityResponse = await apiClient.getLinkedIdentity(identityRef)
             setIdentity(identityResponse.success ? (identityResponse.data || identityResponse.identity || null) : null)

@@ -1,14 +1,16 @@
 "use client"
 
-import { useState, useCallback } from "react"
+import { useState, useCallback, useRef } from "react"
+import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { toast } from "sonner"
-import { UserPlus, Save, User, Lock, MapPin, XCircle } from "lucide-react"
+import { UserPlus, Save, User, MapPin, XCircle } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { apiClient } from "@/lib/api"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 function validateMobile(mobile: string): string | null {
   if (!/^\d{9,15}$/.test(mobile)) return "رقم الجوال غير صحيح. يجب أن يحتوي على 9 إلى 15 رقم"
@@ -18,10 +20,13 @@ function validateMobile(mobile: string): string | null {
 export function WalletCreate() {
   const [name, setName] = useState("")
   const [mobile, setMobile] = useState("")
-  const [password, setPassword] = useState("")
   const [address, setAddress] = useState("")
+  const [documentType, setDocumentType] = useState<'national' | 'passport'>('national')
+  const [documentNumber, setDocumentNumber] = useState('')
+  const request = useRef({ fingerprint: '', key: '' })
+  const inFlight = useRef(false)
   const [isCreating, setIsCreating] = useState(false)
-  const [errors, setErrors] = useState<{ name?: string; mobile?: string }>({})
+  const [errors, setErrors] = useState<{ name?: string; mobile?: string; documentNumber?: string }>({})
   const [createdWallet, setCreatedWallet] = useState<any>(null)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -30,26 +35,28 @@ export function WalletCreate() {
     if (!name.trim()) newErrors.name = "يرجى إدخال اسم صاحب المحفظة"
     const mobileErr = validateMobile(mobile)
     if (mobileErr) newErrors.mobile = mobileErr
+    if (documentNumber.trim().length < 2 || documentNumber.trim().length > 100) newErrors.documentNumber = 'أدخل رقم وثيقة صحيحاً'
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
   }
 
   const handleCreate = useCallback(async (e: React.FormEvent) => {
     e.preventDefault()
+    if (inFlight.current) return
     if (!validate()) return
-
+    inFlight.current = true
     setIsCreating(true)
     setCreatedWallet(null)
     setFormError(null)
     try {
-      const payload: { name: string; mobile: string; password?: string; address?: string } = {
+      const payload = {
         name: name.trim(),
         mobile: mobile.trim(),
+        documentType, documentNumber: documentNumber.trim(), address: address.trim() || undefined,
       }
-      if (password) payload.password = password
-      if (address.trim()) payload.address = address.trim()
-
-      const response = await apiClient.createWallet(payload)
+      const fingerprint = JSON.stringify(payload)
+      if (request.current.fingerprint !== fingerprint) request.current = { fingerprint, key: crypto.randomUUID() }
+      const response = await apiClient.createWallet(payload,request.current.key)
 
       if (response.success) {
         const wallet = response.wallet || response.result
@@ -62,8 +69,10 @@ export function WalletCreate() {
 
         setName("")
         setMobile("")
-        setPassword("")
         setAddress("")
+        setDocumentNumber('')
+        setDocumentType('national')
+        request.current = { fingerprint: '', key: '' }
         setErrors({})
       } else {
         setFormError(response.message || "فشل في إنشاء المحفظة")
@@ -72,8 +81,9 @@ export function WalletCreate() {
       setFormError("حدث خطأ أثناء إنشاء المحفظة. يرجى المحاولة مرة أخرى.")
     } finally {
       setIsCreating(false)
+      inFlight.current = false
     }
-  }, [name, mobile, password, address])
+  }, [name, mobile, address, documentType, documentNumber])
 
   if (createdWallet) {
     return (
@@ -112,10 +122,12 @@ export function WalletCreate() {
             </div>
           </div>
           <div className="flex justify-end gap-3">
+            <Button asChild><Link href={`/dashboard/wallet/${createdWallet.id}`}>استكمال البيانات والتفعيل</Link></Button>
             <Button variant="outline" onClick={() => setCreatedWallet(null)}>
               إنشاء محفظة أخرى
             </Button>
           </div>
+          <p className="text-sm text-muted-foreground">يعيّن العميل كلمة مروره بنفسه من التطبيق بعد تأكيد الجوال والوثيقة واستكمال بياناته.</p>
         </CardContent>
       </Card>
     )
@@ -131,6 +143,7 @@ export function WalletCreate() {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleCreate} className="space-y-4">
+              <fieldset disabled={isCreating} className="m-0 min-w-0 space-y-4 border-0 p-0">
               <div className="rounded-lg border bg-muted/20 p-4">
                 <Label className="text-sm font-semibold flex items-center gap-2 mb-3">
                   <User className="h-4 w-4" />
@@ -173,25 +186,18 @@ export function WalletCreate() {
                 </div>
               </div>
 
-              <div className="rounded-lg border bg-muted/20 p-4">
-                <Label className="text-sm font-semibold flex items-center gap-2 mb-3">
-                  <Lock className="h-4 w-4" />
-                  كلمة المرور (اختياري)
-                </Label>
-                <div className="space-y-2">
-                  <Label htmlFor="password" className="text-right block">كلمة المرور</Label>
-                  <Input
-                    id="password"
-                    type="password"
-                    placeholder="اتركه فارغًا ليتم استخدام رقم الجوال"
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value)
-                      if (formError) setFormError(null)
-                    }}
-                    dir="ltr"
-                  />
-                  <p className="text-xs text-muted-foreground">إذا لم تُدخل كلمة مرور، سيتم استخدام رقم الجوال ككلمة مرور.</p>
+              <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+                <h3 className="text-sm font-semibold">وثيقة الهوية</h3>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-2"><Label htmlFor="create-document-type">نوع الوثيقة</Label>
+                    <Select value={documentType} disabled={isCreating} onValueChange={value => setDocumentType(value as 'national' | 'passport')}>
+                      <SelectTrigger id="create-document-type"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="national">بطاقة شخصية</SelectItem><SelectItem value="passport">جواز سفر</SelectItem></SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2"><Label htmlFor="create-document-number">رقم الوثيقة</Label>
+                    <Input id="create-document-number" value={documentNumber} maxLength={100} dir="ltr" disabled={isCreating} onChange={event => { setDocumentNumber(event.target.value); setErrors(previous => ({ ...previous, documentNumber: undefined })) }} />
+                    {errors.documentNumber && <p className="text-sm text-destructive">{errors.documentNumber}</p>}
+                  </div>
                 </div>
               </div>
 
@@ -234,6 +240,7 @@ export function WalletCreate() {
                   )}
                 </Button>
               </div>
+              </fieldset>
             </form>
           </CardContent>
         </Card>
@@ -257,8 +264,8 @@ export function WalletCreate() {
               <p className="font-mono text-sm mt-0.5" dir="ltr">{mobile || "—"}</p>
             </div>
             <div>
-              <span className="text-xs text-muted-foreground">كلمة المرور</span>
-              <p className="text-sm mt-0.5">{password ? "••••••••" : "يستخدم رقم الجوال"}</p>
+              <span className="text-xs text-muted-foreground">وثيقة الهوية</span>
+              <p className="text-sm mt-0.5">{documentType === 'passport' ? 'جواز سفر' : 'بطاقة شخصية'} / <bdi>{documentNumber || '—'}</bdi></p>
             </div>
             <div>
               <span className="text-xs text-muted-foreground">العنوان</span>

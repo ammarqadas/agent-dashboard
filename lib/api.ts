@@ -2,8 +2,8 @@
 // The browser never holds credentials: the session lives in an HttpOnly
 // cookie managed by the server; this client only handles the CSRF token.
 
-import type { DocumentPatch, PersonalDataPatch, WalletPersonalData } from './wallet-data'
-import type { LinkedIdentity } from '@/components/identity'
+import { linkedIdentityOnly } from './identity'
+import type { LinkedIdentity } from './identity'
 
 const API_BASE_URL = '/api/proxy'
 const REQUEST_TIMEOUT_MS = 30_000
@@ -288,9 +288,10 @@ class ApiClient {
   }
 
   // Create wallet (agent)
-  async createWallet(data: { name: string; mobile: string; password?: string; address?: string }) {
+  async createWallet(data: { name: string; mobile: string; documentType: 'national' | 'passport'; documentNumber: string; address?: string }, idempotencyKey: string) {
     return this.request('/agent/create-wallet', {
       method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(data),
     })
   }
@@ -308,42 +309,27 @@ class ApiClient {
 
   // Identity records are referenced by wallet.identityLink.identityRef.
   async getLinkedIdentity(identityRef: string | number, signal?: AbortSignal) {
-    return this.request(`/agent/identities/${encodeId(identityRef)}`, { signal })
-  }
-
-  async getWalletPersonalData(walletId: string | number, signal?: AbortSignal) {
-    return this.request<WalletPersonalData>(`/agent/wallets/${encodeId(walletId)}/personal-data`, { signal })
-  }
-
-  async updateWalletPersonalData(walletId: string | number, patch: PersonalDataPatch) {
-    return this.request<WalletPersonalData>(`/agent/wallets/${encodeId(walletId)}/personal-data`, {
-      method: 'PATCH', body: JSON.stringify(patch),
-    })
-  }
-
-  async updateWalletIdentityDocument(walletId: string | number, document: DocumentPatch) {
-    return this.request(`/agent/wallets/${encodeId(walletId)}/identity`, {
-      method: 'PATCH', body: JSON.stringify({ document }),
-    })
+    const response = await this.request<LinkedIdentity>(`/agent/identities/${encodeId(identityRef)}`, { signal })
+    const identity = response.data || response.identity as LinkedIdentity | undefined
+    if (!response.success || !identity) return response
+    const linked = linkedIdentityOnly(identity)
+    return { ...response, data: linked, identity: linked }
   }
 
   async saveWalletIdentity(walletId: string | number, fields: Record<string, string>, files: {
-    front?: File | null; back?: File | null; selfie?: File | null
+    front?: File | null; back?: File | null
   }) {
     const form = new FormData()
     for (const [key, value] of Object.entries(fields)) form.set(key, value)
     if (files.front) form.set('idImageFront', files.front)
     if (files.back) form.set('idImageBack', files.back)
-    if (files.selfie) form.set('idImageSelfi', files.selfie)
-    return this.request<WalletIdentitySaveResult>(`/agent/wallets/${encodeId(walletId)}/identity`, {
+    const response = await this.request<WalletIdentitySaveResult>(`/agent/wallets/${encodeId(walletId)}/identity`, {
       method: 'POST', body: form, timeoutMs: IDENTITY_UPLOAD_TIMEOUT_MS,
     })
-  }
-
-  async agentLinkExistingWalletIdentity(walletId: string | number) {
-    return this.request(`/agent/wallets/${encodeId(walletId)}/identity/link-existing`, {
-      method: 'POST',
-    })
+    if (!response.success || !response.data) return response
+    return { ...response, data: { ...response.data, identity: linkedIdentityOnly({
+      ...response.data.identity, documentRef: response.data.identityLink.documentRef ?? null,
+    }) } }
   }
 
   // Activate/deactivate wallet — restricted endpoint, body is exactly {active}
@@ -519,11 +505,11 @@ class ApiClient {
     searchToken: string
     type: 'national' | 'passport'
     idNumber: string
-    issueDate: string
+    issueDate?: string
     expiryDate: string
-    issuePlace: string
-    front: File
-    back: File
+    issuePlace?: string
+    front?: File | null
+    back?: File | null
     /** Explicit candidate selection for ambiguous matches (attach-to-selected). */
     identityId?: string | number
   }) {
@@ -531,14 +517,14 @@ class ApiClient {
     fd.set('searchToken', args.searchToken)
     fd.set('type', args.type)
     fd.set('idNumber', args.idNumber)
-    fd.set('issueDate', args.issueDate)
+    if (args.issueDate) fd.set('issueDate', args.issueDate)
     fd.set('expiryDate', args.expiryDate)
-    fd.set('issuePlace', args.issuePlace)
+    if (args.issuePlace) fd.set('issuePlace', args.issuePlace)
     if (args.identityId != null && String(args.identityId) !== '') {
       fd.set('identityId', String(args.identityId))
     }
-    fd.set('front', args.front)
-    fd.set('back', args.back)
+    if (args.front) fd.set('front', args.front)
+    if (args.back) fd.set('back', args.back)
 
     // IMPORTANT: don't set Content-Type; browser will set multipart boundary
     // Completion re-encodes both images server-side, so allow a longer window.
@@ -550,20 +536,28 @@ class ApiClient {
     })
   }
 
+  async agentRemittanceIdentityLookup(searchToken: string, type: 'national' | 'passport', idNumber: string) {
+    const form = new FormData()
+    for (const [key,value] of Object.entries({ searchToken,type,idNumber,lookupOnly: 'true' })) form.set(key,value)
+    return this.request('/agent/remittance/identity/upload',{ method: 'POST', body: form, headers: {}, redirectOnUnauthorized: false })
+  }
+
   // Identity confirmation — POST /agent/remittance/identity/confirm
   // The agent reads the receiver's full ID number off their physical card; the
   // backend compares it against the on-file document(s) and — on a match —
   // binds the payout to that identity and returns a single-use token.
-  async agentRemittanceIdentityConfirm(searchToken: string, idNumber: string) {
+  async agentRemittanceIdentityConfirm(searchToken: string, idNumber: string, documentId?: string) {
     return this.request<{
       identityAuthorizationToken: string
       identityId: string
+      documentId: string
+      documentVersion?: number
       nextAction: 'pay'
     }>(
       '/agent/remittance/identity/confirm',
       {
         method: 'POST',
-        body: JSON.stringify({ searchToken, idNumber }),
+        body: JSON.stringify({ searchToken, idNumber, ...(documentId ? { documentId } : {}) }),
         redirectOnUnauthorized: false,
       },
     )
@@ -665,52 +659,6 @@ class ApiClient {
     return response
   }
 
-  // Agent: upsert wallet identity (multipart/form-data)
-  async agentUpsertWalletIdentity(args: {
-    walletId: string | number
-    fullName?: string
-    address?: string
-    dateOfBirth?: string
-    gender?: 'male' | 'female'
-    idNumber?: string
-    type?: 'national' | 'passport'
-    expdate?: string
-    idIssueDate?: string
-    idIssuePlace?: string
-    idImageFront?: File | null
-    idImageBack?: File | null
-    idImageSelfi?: File | null
-  }) {
-    const fd = new FormData()
-    fd.set('walletId', String(args.walletId))
-    if (args.fullName) {
-      const parts = args.fullName.trim().split(/\s+/)
-      fd.set('fullName', parts.join(' '))
-      fd.set('firstName', parts[0] || '')
-      fd.set('fatherName', parts[1] || '')
-      fd.set('familyName', parts.length >= 3 ? parts[parts.length - 1] : '')
-      if (parts.length > 3) fd.set('grandFatherName', parts.slice(2, -1).join(' '))
-    }
-    if (args.address) fd.set('address', args.address)
-    if (args.dateOfBirth) fd.set('dateOfBirth', args.dateOfBirth)
-    if (args.gender) fd.set('gender', args.gender)
-    if (args.idNumber) fd.set('idNumber', args.idNumber)
-    if (args.type) fd.set('type', args.type)
-    if (args.expdate) fd.set('expdate', args.expdate)
-    if (args.idIssueDate) fd.set('idIssueDate', args.idIssueDate)
-    if (args.idIssuePlace) fd.set('idIssuePlace', args.idIssuePlace)
-    if (args.idImageFront) fd.set('idImageFront', args.idImageFront)
-    if (args.idImageBack) fd.set('idImageBack', args.idImageBack)
-    if (args.idImageSelfi) fd.set('idImageSelfi', args.idImageSelfi)
-
-    // IMPORTANT: don't set Content-Type; browser will set multipart boundary
-    return this.request('/personal-data/register', {
-      method: 'POST',
-      body: fd,
-      timeoutMs: IDENTITY_UPLOAD_TIMEOUT_MS,
-      headers: {}, // avoid JSON content-type
-    })
-  }
 }
 
 export const apiClient = new ApiClient()

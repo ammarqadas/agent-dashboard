@@ -41,9 +41,10 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { apiClient } from "@/lib/api"
+import { payoutExpiryError } from "@/lib/identity-date"
 import { savePendingRemittance, loadPendingRemittance, clearPendingRemittance, hasUncertainRemittanceOutcome, remittanceSessionKey, VERIFICATION_DELAY_MS, MAX_AUTO_VERIFICATIONS } from "@/lib/pending-remittance"
 import { formatReceiptTimestamp, pickString } from "@/lib/utils"
-import { DateInput, isValidDateInput, dateInputToISO, isoToDateInput } from "@/components/ui/date-input"
+import { DateInput, dateInputToISO, isoToDateInput } from "@/components/ui/date-input"
 import { SharePdfButton } from "@/components/receipt/share-pdf-button"
 import { BrandLogo, BrandName } from "@/components/brand-provider"
 import {
@@ -184,6 +185,11 @@ function getOrCreatePayoutKey(result: SearchResult): string {
     sessionStorage.setItem(storageKey, JSON.stringify({ key, createdAt: Date.now() }))
   } catch {}
   return key
+}
+
+// An ambiguous document list must never be resolved by array order.
+function candidateDocument(candidate?: IdentityCandidate): IdentityDocument | undefined {
+  return candidate?.documents?.length === 1 ? candidate.documents[0] : undefined
 }
 
 function clearRejectedPayoutKey(result: SearchResult) {
@@ -335,7 +341,7 @@ function IdentityCandidatePicker({
       <p className="text-xs font-bold text-muted-foreground">الهويات المطابقة</p>
       <div className="space-y-2" role="radiogroup" aria-label="الهويات المطابقة">
         {candidates.map((candidate) => {
-          const document = candidate.documents?.[0]
+          const document = candidateDocument(candidate)
           const active = String(candidate.identityId) === String(selectedId)
           return (
             <button
@@ -414,9 +420,7 @@ function RemittanceResultStep({
   onConfirmIdentity,
   onIdNumberChange,
   onIdTypeChange,
-  onIssueDateChange,
   onExpiryDateChange,
-  onIssuePlaceChange,
   imageFiles,
   onImageChange,
   onPaySubmit,
@@ -424,6 +428,9 @@ function RemittanceResultStep({
   collectMode,
   canCollectNew,
   onToggleCollectMode,
+  documentChecked,
+  missingImages,
+  onCheckDocument,
 }: {
   searchResult: SearchResult
   idNumber: string
@@ -455,9 +462,7 @@ function RemittanceResultStep({
   onConfirmIdentity: () => void
   onIdNumberChange: (v: string) => void
   onIdTypeChange: (v: "national" | "passport") => void
-  onIssueDateChange: (v: string) => void
   onExpiryDateChange: (v: string) => void
-  onIssuePlaceChange: (v: string) => void
   imageFiles: IdentityImageFiles
   onImageChange: (slot: IdentityImageSlot, file: File | null) => void
   onPaySubmit: (e: React.FormEvent) => void
@@ -466,6 +471,9 @@ function RemittanceResultStep({
   collectMode: boolean
   canCollectNew: boolean
   onToggleCollectMode: () => void
+  documentChecked: boolean
+  missingImages: { front: boolean; back: boolean }
+  onCheckDocument: () => void
 }) {
   const networkName = networks.find(n => n.key === searchResult.networkKey)?.name || searchResult.networkKey
   const flow = identityFlow(searchResult.identityStatus, collectMode)
@@ -687,19 +695,6 @@ function RemittanceResultStep({
               </div>
             ) : (
             <form onSubmit={onPaySubmit}>
-              {collectMode && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={onToggleCollectMode}
-                  disabled={isPaying || paymentBlocked}
-                  className="mb-2 text-xs"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  العودة — التحقق من هوية العميل الموجودة
-                </Button>
-              )}
               <div className="form-section space-y-3">
                 <Label className="form-section-title">
                   <CreditCard className="h-4 w-4" />
@@ -717,7 +712,7 @@ function RemittanceResultStep({
                         placeholder="أدخل رقم الهوية"
                         value={idNumber}
                         onChange={(e) => onIdNumberChange(e.target.value)}
-                        disabled={identityLocked}
+                    disabled={identityLocked || isConfirming}
                         dir="ltr"
                         className="pr-10 font-mono"
                       />
@@ -727,7 +722,7 @@ function RemittanceResultStep({
                     <Label htmlFor="idType" className="text-sm font-medium">
                       نوع الهوية <span className="text-destructive">*</span>
                     </Label>
-                    <Select value={idType} onValueChange={(v) => onIdTypeChange(v as "national" | "passport")} disabled={identityLocked}>
+                    <Select value={idType} onValueChange={(v) => onIdTypeChange(v as "national" | "passport")} disabled={identityLocked || isConfirming}>
                       <SelectTrigger className="text-right [&>span]:text-right">
                         <SelectValue placeholder="اختر النوع" />
                       </SelectTrigger>
@@ -737,22 +732,10 @@ function RemittanceResultStep({
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="form-field">
-                    <Label htmlFor="issueDate" className="text-sm font-medium">
-                      تاريخ الإصدار <span className="text-destructive">*</span>
-                    </Label>
-                    <div className="input-icon-wrapper">
-                      <Calendar className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground z-10" />
-                      <DateInput
-                        id="issueDate"
-                        value={issueDate}
-                        onChange={(e) => onIssueDateChange(e.target.value)}
-                        disabled={identityLocked}
-                        className="pr-10"
-                      />
-                    </div>
-                  </div>
-                  <div className="form-field">
+                  {!documentChecked && <div className="md:col-span-2 space-y-3">
+                    <Button type="button" onClick={onCheckDocument} disabled={isConfirming || paymentBlocked || !idNumber.trim()}>التحقق من الوثيقة</Button>
+                  </div>}
+                  {documentChecked && <><div className="form-field md:col-span-2">
                     <Label htmlFor="expiryDate" className="text-sm font-medium">
                       تاريخ الانتهاء <span className="text-destructive">*</span>
                     </Label>
@@ -766,46 +749,30 @@ function RemittanceResultStep({
                         className="pr-10"
                       />
                     </div>
-                  </div>
-                  <div className="form-field md:col-span-2">
-                    <Label htmlFor="issuePlace" className="text-sm font-medium">
-                      جهة الإصدار <span className="text-destructive">*</span>
-                    </Label>
-                    <div className="input-icon-wrapper">
-                      <CreditCard className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground z-10" />
-                      <Input
-                        id="issuePlace"
-                        placeholder="مثال: صنعاء"
-                        value={issuePlace}
-                        onChange={(e) => onIssuePlaceChange(e.target.value)}
-                        disabled={identityLocked}
-                        className="pr-10"
-                      />
-                    </div>
-                  </div>
+                    {expiryDate && payoutExpiryError(expiryDate) && <p role="alert" className="text-xs text-destructive">{payoutExpiryError(expiryDate)}</p>}
+                  </div></>}
                 </div>
 
-                {/* Identity Images (mandatory front/back) */}
-                <div className="space-y-2 pt-1">
+                {documentChecked && (missingImages.front || missingImages.back) && <div className="space-y-2 pt-1">
                   <Label className="text-sm font-medium">
                     صور الهوية <span className="text-destructive">*</span>
                   </Label>
                   <IdentityImagesSection
-                    slots={["front", "back"]}
+                    slots={(["front", "back"] as const).filter(slot => missingImages[slot])}
                     files={imageFiles}
-                    previews={{ front: frontPreview, back: backPreview, selfie: null }}
+                    previews={{ front: frontPreview, back: backPreview }}
                     onImageChange={onImageChange}
                     required={{ front: true, back: true }}
                     locked={identityLocked}
                     columns={2}
                   />
-                </div>
+                </div>}
               </div>
 
-              {!identityComplete && !identityLocked && (
+              {documentChecked && !identityComplete && !identityLocked && (
                 <p className="text-xs text-amber-600 flex items-center gap-1.5 mt-3">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  أكمل بيانات الهوية وارفع صور الوجه والخلف لتفعيل زر الدفع
+                  أكمل البيانات وأرفق الصور الناقصة للمتابعة
                 </p>
               )}
               {identityLocked && (
@@ -836,12 +803,12 @@ function RemittanceResultStep({
                   {isPaying ? (
                     <div className="flex items-center gap-2">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>جاري الدفع...</span>
+                      <span>جاري حفظ الوثيقة...</span>
                     </div>
                   ) : (
                     <div className="flex items-center gap-2">
                       <Coins className="h-4 w-4" />
-                      <span>دفع الحوالة</span>
+                      <span>حفظ الوثيقة والمتابعة</span>
                     </div>
                   )}
                 </Button>
@@ -945,16 +912,6 @@ function RemittanceResultStep({
                     </div>
                     )}
                     {(canCollectNew || searchResult.identityStatus !== "new") && !identityLocked && (
-                      (() => {
-                        const verifiedBound =
-                          (selectedStatus || searchResult.identity?.status) === "verified"
-                        return (
-                          <>
-                            {!canCollectNew && (
-                              <p className="text-[11px] leading-4 text-muted-foreground">
-                                لتمييز هوية من نوع مختلف (جواز سفر مثلاً) يمكن تسجيلها هنا — استبدال نفس نوع البطاقة الموثقة يتم عبر إدارة المراجعة.
-                              </p>
-                            )}
                             <Button
                               type="button"
                               variant="outline"
@@ -963,13 +920,8 @@ function RemittanceResultStep({
                               className="w-full h-9 text-xs"
                             >
                               <FilePlus2 className="h-4 w-4" />
-                              {verifiedBound
-                                ? "تسجيل هوية من نوع مختلف"
-                                : "تسجيل هوية جديدة / تحديث صور الهوية"}
+                               استخدام وثيقة أخرى
                             </Button>
-                          </>
-                        )
-                      })()
                     )}
                   </div>
                 </div>
@@ -1451,6 +1403,7 @@ export function RemittanceSearchPay() {
   // Existing/ambiguous decisions: when the agent opts into re-collecting the
   // receiver's images (server allows unless the bound doc is verified).
   const [forceCollect, setForceCollect] = useState(false)
+  const [documentCheck, setDocumentCheck] = useState<{ key: string; missing: string[] } | null>(null)
 
   useEffect(() => {
     try {
@@ -1537,32 +1490,35 @@ export function RemittanceSearchPay() {
   const selectedCandidate = searchResult?.candidates.find(
     (candidate) => String(candidate.identityId) === String(selectedIdentityId),
   )
-  const selectedStatus = selectedCandidate?.status ?? searchResult?.identity?.status
+  const selectedDocument = candidateDocument(selectedCandidate)
+  const previewIdentity = searchResult?.identityStatus === "ambiguous" ? undefined : searchResult?.identity
+  const selectedStatus = selectedCandidate?.status ?? previewIdentity?.status
   const identityDetails = {
     fullName:
       selectedCandidate?.preview?.fullName ||
-      searchResult?.identity?.fullName ||
+      previewIdentity?.fullName ||
       searchResult?.receiverName,
     idNumber:
-      selectedCandidate?.documents?.[0]?.numberMasked ?? searchResult?.identity?.numberMasked,
+      selectedDocument?.numberMasked ?? previewIdentity?.numberMasked,
     type:
-      selectedCandidate?.documents?.[0]?.type ?? searchResult?.identity?.type,
+      selectedDocument?.type ?? previewIdentity?.type,
     issueDate:
-      selectedCandidate?.documents?.[0]?.issueDate ?? searchResult?.identity?.issueDate,
+      selectedDocument?.issueDate ?? previewIdentity?.issueDate,
     expiryDate:
-      selectedCandidate?.documents?.[0]?.expiryDate ?? searchResult?.identity?.expiryDate,
+      selectedDocument?.expiryDate ?? previewIdentity?.expiryDate,
     issuePlace:
-      selectedCandidate?.documents?.[0]?.issuePlace ?? searchResult?.identity?.issuePlace,
+      selectedDocument?.issuePlace ?? previewIdentity?.issuePlace,
   }
+  const documentKey = JSON.stringify([searchResult?.searchToken,idType,idNumber.trim()])
+  const documentChecked = documentCheck?.key === documentKey
+  const missingImages = { front: documentCheck?.missing.includes('front') ?? true, back: documentCheck?.missing.includes('back') ?? true }
+  const hasRequiredImages = (!missingImages.front || Boolean(identityImages.files.front)) && (!missingImages.back || Boolean(identityImages.files.back))
   const identityComplete = Boolean(
     flow &&
       (flow.upload
-        ? idNumber.trim() &&
-          issueDate &&
-          expiryDate &&
-          issuePlace.trim() &&
-          identityImages.files.front &&
-          identityImages.files.back
+        ? documentChecked && idNumber.trim() &&
+           expiryDate && !payoutExpiryError(expiryDate) &&
+          hasRequiredImages
         : identityAuth)
   )
 
@@ -1695,19 +1651,20 @@ export function RemittanceSearchPay() {
           identity,
         }
         setSearchResult(result)
-        setForceCollect(false)
+        setForceCollect(true)
+        setDocumentCheck(null)
 
         // Existing / ambiguous: the identity is on file but the payout token is
         // NOT issued here — the agent must confirm the receiver's full ID
         // number first (handleConfirmIdentity). Document images are hidden
         // until confirmation succeeds so the number can't be read off the
-        // screen instead of the receiver's physical card; details shown are
-        // the matched identity (first candidate when ambiguous).
-        if (identity) {
-          applyIdentityPreview(identity)
+        // screen instead of the receiver's physical card. Ambiguous matches
+        // remain unselected until the agent chooses or confirms a candidate.
+        if (identity && status !== "ambiguous") {
+          setIdType(identity.type === 'passport' ? 'passport' : 'national')
         }
-        const boundId = status === "ambiguous" ? String(candidates[0]?.identityId ?? "") : ""
-        setSelectedIdentityId(boundId)
+        setIdNumber('')
+        setSelectedIdentityId("")
         setConfirmIdNumber("")
       } else {
         toast.error(response.message || "لم يتم العثور على الحوالة")
@@ -1735,6 +1692,7 @@ export function RemittanceSearchPay() {
       const response = await apiClient.agentRemittanceIdentityConfirm(
         searchResult.searchToken,
         entered,
+        candidateDocument(selectedCandidate)?.documentId,
       )
       const data: any = response.data || {}
       if (!response.success || !data.identityAuthorizationToken || !data.identityId) {
@@ -1760,9 +1718,9 @@ export function RemittanceSearchPay() {
       // images. The confirmed identity decides the payout: if it differs from
       // the card the agent was previewing, snap the display to the paid one.
       const confirmedId = String(data.identityId)
-      const confirmedDoc =
-        searchResult.candidates.find((c) => String(c.identityId) === confirmedId)
-          ?.documents?.[0] ?? searchResult.identity
+      const confirmedCandidate = searchResult.candidates.find((c) => String(c.identityId) === confirmedId)
+      const confirmedDoc = candidateDocument(confirmedCandidate) ??
+        (!confirmedCandidate && searchResult.identityStatus !== "ambiguous" ? searchResult.identity : undefined)
       if (confirmedId !== selectedIdentityId) {
         setSelectedIdentityId(confirmedId)
       }
@@ -1893,11 +1851,46 @@ export function RemittanceSearchPay() {
     // number decides the payout, so candidate cards must not reveal their
     // stored document images beforehand.
     setSelectedIdentityId(identityId)
+    setIdentityAuth(null)
+    setStoredDocPreviews({ front: null, back: null })
+    setConfirmIdNumber("")
     const candidate = searchResult.candidates.find((c) => String(c.identityId) === identityId)
-    const doc = candidate?.documents?.[0]
+    const doc = candidateDocument(candidate)
     if (doc) {
       applyIdentityPreview(doc)
     }
+  }
+
+  const checkDocument = async () => {
+    if (!searchResult || !idNumber.trim() || isConfirming) return
+    const number = idNumber.trim()
+    setIsConfirming(true)
+    setDocumentCheck(null)
+    try {
+      const res = await apiClient.agentRemittanceIdentityLookup(searchResult.searchToken,idType,number)
+      if (!res.success || !res.data) { toast.error(res.message || 'تعذر التحقق من الوثيقة'); return }
+      const data = res.data as { outcome: string; document?: IdentityPreview;
+        identityAuthorizationToken?: string; identityId?: string; requiredImages?: string[] }
+      identityImages.reset()
+      if (data.outcome === 'existing' && data.document) {
+        const document = data.document
+        setSearchResult(current => current?.searchToken === searchResult.searchToken ? { ...current, identityStatus: 'existing', identity: document, candidates: [], canCollectNew: true } : current)
+        setForceCollect(false)
+        setSelectedIdentityId('')
+        if (!data.identityAuthorizationToken || !data.identityId) throw new Error('Missing identity authorization')
+        setIdentityAuth({ token: data.identityAuthorizationToken,identityId: data.identityId,idempotencyKey: getOrCreatePayoutKey(searchResult) })
+        setStoredDocPreviews(storedPreviews(searchResult.searchToken,document))
+        setConfirmIdNumber('')
+        applyIdentityPreview(document)
+      } else {
+        if (data.outcome !== 'upload_required') throw new Error('Unexpected document response')
+        setIssueDate('')
+        setExpiryDate('')
+        setIssuePlace('')
+        setDocumentCheck({ key: documentKey, missing: data.requiredImages ?? (idType === 'passport' ? ['front'] : ['front','back']) })
+      }
+    } catch { toast.error('تعذر التحقق من الوثيقة') }
+    finally { setIsConfirming(false) }
   }
 
   const handlePaySubmit = async (e: React.FormEvent) => {
@@ -1908,8 +1901,7 @@ export function RemittanceSearchPay() {
       toast.error(identityBlockedMessage())
       return
     }
-    // Identity already on file: the authorization token was bound to the identity
-    // at search time (or re-bound when the agent picked another candidate).
+    // Existing identities require the authorization issued by ID-number confirmation.
     if (!flow.upload) {
       if (!identityAuth) {
         toast.error("لا يوجد ترخيص دفع مرتبط بالهوية — يرجى البحث من جديد")
@@ -1922,35 +1914,25 @@ export function RemittanceSearchPay() {
       toast.error("الرجاء إدخال رقم هوية المستلم")
       return
     }
-    if (!isValidDateInput(issueDate)) {
-      toast.error("أدخل تاريخ إصدار الهوية كاملاً بصيغة DD-MM-YYYY")
+    const dateError = payoutExpiryError(expiryDate)
+    if (dateError) {
+      toast.error(dateError)
       return
     }
-    if (!isValidDateInput(expiryDate)) {
-      toast.error("أدخل تاريخ انتهاء الهوية كاملاً بصيغة DD-MM-YYYY")
+    if (!documentChecked || !hasRequiredImages) {
+      toast.error("تحقق من الوثيقة وأرفق الصور الناقصة")
       return
     }
-    if (!issuePlace.trim()) {
-      toast.error("الرجاء إدخال جهة إصدار الهوية")
-      return
-    }
-    if (!identityImages.files.front || !identityImages.files.back) {
-      toast.error("الرجاء رفع صورتي الهوية (الوجه والخلف)")
-      return
-    }
-    setShowConfirmDialog(true)
+    await handleConfirmPay(true)
   }
 
-  const handleConfirmPay = async () => {
+  const handleConfirmPay = async (prepareOnly = false) => {
     if (!searchResult || !flow || flow.blocked || authorizationInFlightRef.current) return
     if (
       flow?.upload &&
-      (!identityImages.files.front ||
-        !identityImages.files.back ||
+      (!documentChecked || !hasRequiredImages ||
         !idNumber.trim() ||
-        !isValidDateInput(issueDate) ||
-        !isValidDateInput(expiryDate) ||
-        !issuePlace.trim())
+        payoutExpiryError(expiryDate))
     )
       return
     authorizationInFlightRef.current = true
@@ -1967,11 +1949,9 @@ export function RemittanceSearchPay() {
           searchToken: searchResult.searchToken,
           type: idType,
           idNumber: idNumber.trim(),
-          issueDate: dateInputToISO(issueDate),
           expiryDate: dateInputToISO(expiryDate),
-          issuePlace: issuePlace.trim(),
-          front: identityImages.files.front!,
-          back: identityImages.files.back!,
+          front: missingImages.front ? identityImages.files.front : undefined,
+          back: missingImages.back ? identityImages.files.back : undefined,
           // Ambiguous matches attach the replacement to the selected candidate.
           identityId:
             searchResult.identityStatus === "ambiguous" && selectedIdentityId
@@ -2000,6 +1980,7 @@ export function RemittanceSearchPay() {
         return
       }
 
+      if (prepareOnly) { setShowConfirmDialog(true); return }
       await submitAuthorizedPayout(auth, true)
     } catch (err: any) {
       toast.error(err.message || "حدث خطأ أثناء الدفع")
@@ -2122,15 +2103,22 @@ export function RemittanceSearchPay() {
           identityDetails={identityDetails}
           collectMode={forceCollect}
           canCollectNew={Boolean(searchResult.canCollectNew)}
-          onToggleCollectMode={() => setForceCollect((mode) => !mode)}
+          onToggleCollectMode={() => {
+            setDocumentCheck(null)
+            identityImages.reset()
+            setIdNumber('')
+            setIdentityAuth(null)
+            setForceCollect(true)
+          }}
+          documentChecked={documentChecked}
+          missingImages={missingImages}
+          onCheckDocument={() => void checkDocument()}
           onCandidateSelect={handleCandidateSelect}
           onConfirmIdNumberChange={setConfirmIdNumber}
           onConfirmIdentity={handleConfirmIdentity}
           onIdNumberChange={setIdNumber}
           onIdTypeChange={(v) => setIdType(v)}
-          onIssueDateChange={setIssueDate}
           onExpiryDateChange={setExpiryDate}
-          onIssuePlaceChange={setIssuePlace}
           imageFiles={identityImages.files}
           onImageChange={identityImages.set}
           onPaySubmit={handlePaySubmit}

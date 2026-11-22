@@ -202,7 +202,6 @@ export type RoutePolicy = {
 
 // Exact allowlist of upstream endpoints exposed through the proxy.
 export const API_POLICY: RoutePolicy[] = [
-  { pattern: ['personal-data', 'register'], methods: ['POST'], auth: 'agent', body: 'multipart', sensitive: true },
   { pattern: ['agent', 'login'], methods: ['POST'], auth: 'public', body: 'json', isLogin: true },
   { pattern: ['agent', 'change-password'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
   { pattern: ['agent', 'create-wallet'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
@@ -221,8 +220,7 @@ export const API_POLICY: RoutePolicy[] = [
   { pattern: ['agent', 'dist-wallets'], methods: ['GET'], auth: 'agent' },
   { pattern: ['agent', 'wallets', ':id'], methods: ['GET'], auth: 'agent', query: ['depth'] },
   { pattern: ['agent', 'wallets', ':id', 'activate'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
-  { pattern: ['agent', 'wallets', ':id', 'personal-data'], methods: ['GET', 'PATCH'], auth: 'agent', body: 'json', sensitive: true },
-  { pattern: ['agent', 'wallets', ':id', 'identity'], methods: ['POST', 'PATCH'], auth: 'agent', body: 'either', sensitive: true },
+  { pattern: ['agent', 'wallets', ':id', 'identity'], methods: ['POST'], auth: 'agent', body: 'multipart', sensitive: true },
   { pattern: ['agent', 'accounts'], methods: ['GET'], auth: 'agent' },
   { pattern: ['agent', 'commissions'], methods: ['GET'], auth: 'agent' },
   { pattern: ['action', 'execute-generic'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
@@ -230,8 +228,6 @@ export const API_POLICY: RoutePolicy[] = [
   { pattern: ['cashout-codes', 'agent-list'], methods: ['GET'], auth: 'agent', query: ['status', 'page', 'limit'] },
   { pattern: ['presubmit', 'execute'], methods: ['POST'], auth: 'agent', body: 'json' },
   { pattern: ['currencies'], methods: ['GET'], auth: 'agent' },
-  { pattern: ['wallet-cards', 'with-upload'], methods: ['POST'], auth: 'agent', body: 'multipart', sensitive: true },
-  { pattern: ['agent', 'wallets', ':id', 'identity', 'link-existing'], methods: ['POST'], auth: 'agent', sensitive: true },
 ]
 
 export function matchPolicy(segments: string[]): RoutePolicy | null {
@@ -313,7 +309,7 @@ const IMAGE_SIGNATURES: Record<string, (b: Buffer) => boolean> = {
 
 // Image file fields: wallet identity cards (idImage*) and remittance
 // identity upload (front/back only — no selfie).
-export const IMAGE_FILE_FIELDS = new Set(['idImageFront', 'idImageBack', 'idImageSelfi', 'front', 'back'])
+export const IMAGE_FILE_FIELDS = new Set(['idImageFront', 'idImageBack', 'front', 'back'])
 
 export async function validateImageFile(file: File): Promise<boolean> {
   if (file.size <= 0 || file.size > MAX_FILE_BYTES) return false

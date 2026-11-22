@@ -15,6 +15,7 @@ import { DateInput, isoToDateInput } from "@/components/ui/date-input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { IdentityImagesSection, linkedIdentityDocument, linkedIdentityImages, storedIdentityPreviewMap, useIdentityImages } from "@/components/identity"
 import type { LinkedIdentity } from "@/components/identity"
+import { walletIdentityImageBase } from "@/lib/identity"
 
 export function WalletIdentity({ wallet, identity, loading = false, onSaved, onBusyChange, onDirtyChange }: {
   wallet: any
@@ -53,11 +54,13 @@ export function WalletIdentity({ wallet, identity, loading = false, onSaved, onB
     setDraft(values)
   }, [snapshot])
 
-  const imageBase = wallet.identityLink?.identityRef
-    ? `/api/proxy/agent/identities/${encodeURIComponent(String(wallet.identityLink.identityRef))}/document-image?version=${imageVersion}`
-    : undefined
-  const images = useIdentityImages(["front", "back", "selfie"], storedIdentityPreviewMap(linkedIdentityImages(identity, imageBase)))
+  const imageBase = walletIdentityImageBase(wallet.identityLink?.identityRef, imageVersion)
+  const images = useIdentityImages(["front", "back"], storedIdentityPreviewMap(linkedIdentityImages(identity, imageBase)))
   const hasImages = Object.values(images.files).some(Boolean)
+  const savedSlots = {
+    front: Boolean(document?.files.some(file => file.slot === 'front' && file.status === 'available')),
+    back: Boolean(document?.files.some(file => file.slot === 'back' && file.status === 'available')),
+  }
   const dirty = JSON.stringify(baseline) !== JSON.stringify(draft) || hasImages
   const locked = active || rejected || verified || loading
   const disabled = locked || saving
@@ -70,7 +73,7 @@ export function WalletIdentity({ wallet, identity, loading = false, onSaved, onB
     if (disabled) return
     setError("")
     try {
-      if (hasImages && (!images.files.front || !images.files.back)) throw new Error("يجب رفع صورتي الوجه الأمامي والخلفي معاً")
+      if (hasImages && !savedSlots.front && !images.files.front) throw new Error("أرفق صورة الوجه الأمامي للوثيقة")
       const fields = walletIdentitySaveFields(baseline, draft, { hasIdentity: linked, hasDocument: Boolean(document), hasImages })
       if (!Object.keys(fields).length && !hasImages) return
       setSaving(true)
@@ -89,7 +92,7 @@ export function WalletIdentity({ wallet, identity, loading = false, onSaved, onB
   return <Card>
     <CardHeader>
       <CardTitle className="flex items-center gap-2"><FileText className="h-5 w-5" />{linked ? "بيانات العميل والهوية" : "تسجيل هوية العميل"}</CardTitle>
-      <CardDescription>{active ? "المحفظة مفعّلة — البيانات للعرض فقط" : verified ? "الهوية موثقة ولا يمكن تعديلها" : rejected ? "الهوية مرفوضة؛ يلزم مراجعة المسؤول" : "أدخل البيانات واحفظها مرة واحدة؛ الصور مطلوبة للهوية الجديدة أو لاستبدال الوثيقة فقط"}</CardDescription>
+      <CardDescription>{active ? "المحفظة مفعّلة — البيانات للعرض فقط" : verified ? "الهوية موثقة ولا يمكن تعديلها" : rejected ? "الهوية مرفوضة؛ يلزم مراجعة المسؤول" : "أكمل البيانات والصور الناقصة ثم احفظ"}</CardDescription>
     </CardHeader>
     <CardContent>
       {loading && <p className="mb-3 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />جاري تحميل البيانات...</p>}
@@ -102,10 +105,11 @@ export function WalletIdentity({ wallet, identity, loading = false, onSaved, onB
         </fieldset>
         <div className="border-t pt-4">
           <h3 className="mb-4 text-sm font-semibold">وثيقة الهوية</h3>
+          {document?.holderFullName && <p className="mb-3 text-sm text-muted-foreground">اسم صاحب الوثيقة: <bdi>{document.holderFullName}</bdi></p>}
           {verifiedDocument && !locked && <p className="mb-3 text-xs text-muted-foreground">الوثيقة موثقة؛ يسمح فقط بإكمال التواريخ الناقصة.</p>}
           <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2"><Label htmlFor="wallet-idNumber">رقم الوثيقة</Label><Input id="wallet-idNumber" dir="ltr" value={draft.idNumber} disabled={disabled || verifiedDocument} onChange={event => setDraft({ ...draft, idNumber: event.target.value })} /></div>
-            <div className="space-y-2"><Label htmlFor="wallet-idType">نوع الوثيقة</Label><Select value={draft.type} disabled={disabled || verifiedDocument} onValueChange={type => setDraft({ ...draft, type: type as "national" | "passport" })}><SelectTrigger id="wallet-idType"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="national">بطاقة شخصية</SelectItem><SelectItem value="passport">جواز سفر</SelectItem></SelectContent></Select></div>
+            <div className="space-y-2"><Label htmlFor="wallet-idNumber">رقم الوثيقة</Label><Input id="wallet-idNumber" dir="ltr" value={draft.idNumber} readOnly={Boolean(document)} disabled={disabled} onChange={event => setDraft({ ...draft, idNumber: event.target.value })} /></div>
+            <div className="space-y-2"><Label htmlFor="wallet-idType">نوع الوثيقة</Label><Select value={draft.type} disabled={disabled || Boolean(document)} onValueChange={type => setDraft({ ...draft, type: type as "national" | "passport" })}><SelectTrigger id="wallet-idType"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="national">بطاقة شخصية</SelectItem><SelectItem value="passport">جواز سفر</SelectItem></SelectContent></Select></div>
             <div className="space-y-2"><Label htmlFor="wallet-issueDate">تاريخ الإصدار</Label><DateInput id="wallet-issueDate" value={draft.idIssueDate} disabled={disabled || (verifiedDocument && Boolean(baseline.idIssueDate))} onChange={event => setDraft({ ...draft, idIssueDate: event.target.value })} /></div>
             <div className="space-y-2"><Label htmlFor="wallet-expdate">تاريخ الانتهاء</Label><DateInput id="wallet-expdate" value={draft.expdate} disabled={disabled || (verifiedDocument && Boolean(baseline.expdate))} onChange={event => setDraft({ ...draft, expdate: event.target.value })} /></div>
             <div className="space-y-2 md:col-span-2"><Label htmlFor="wallet-issuePlace">مكان الإصدار</Label><Input id="wallet-issuePlace" value={draft.idIssuePlace} disabled={disabled || verifiedDocument} onChange={event => setDraft({ ...draft, idIssuePlace: event.target.value })} /></div>
@@ -113,8 +117,8 @@ export function WalletIdentity({ wallet, identity, loading = false, onSaved, onB
         </div>
         <div className="space-y-3 border-t pt-4">
           <h3 className="text-sm font-semibold">صور الوثيقة</h3>
-          {!locked && !verifiedDocument && <p className="text-xs text-muted-foreground">لتسجيل هوية جديدة أو استبدال الوثيقة غير الموثقة ارفع الوجهين معاً. تعديل العنوان أو البيانات المسجلة لا يتطلب إعادة رفع الصور.</p>}
-          <IdentityImagesSection slots={["front", "back", "selfie"]} files={images.files} previews={images.previews} onImageChange={images.set} locked={disabled || verifiedDocument} columns={3} />
+          {!locked && !verifiedDocument && <p className="text-xs text-muted-foreground">صورة الوجه الأمامي مطلوبة. صورة الوجه الخلفي اختيارية.</p>}
+          <IdentityImagesSection slots={["front", "back"]} files={images.files} previews={images.previews} onImageChange={images.set} locked={disabled || Boolean(document && document.status !== 'pending')} lockedSlots={savedSlots} columns={2} />
         </div>
         {error && <p role="alert" className="rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
         {!locked && <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={saving || !dirty} onClick={reset}>تراجع</Button><Button type="submit" disabled={saving || (!dirty && linked)}>{saving && <Loader2 className="ml-2 h-4 w-4 animate-spin" />}حفظ البيانات والهوية</Button></div>}

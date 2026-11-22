@@ -22,13 +22,13 @@ type SectionProps = {
   onImageChange: (slot: IdentityImageSlot, file: File | null) => void
   required?: Partial<Record<IdentityImageSlot, boolean>>
   locked?: boolean
+  lockedSlots?: Partial<Record<IdentityImageSlot, boolean>>
   columns?: 2 | 3
 }
 
 const SLOT_FACING: Record<IdentityImageSlot, "environment" | "user"> = {
   front: "environment",
   back: "environment",
-  selfie: "user",
 }
 
 function IdentityImageCard({
@@ -156,6 +156,7 @@ export function IdentityImagesSection({
   onImageChange,
   required,
   locked,
+  lockedSlots,
   columns = 2,
 }: SectionProps) {
   const gridCols = columns === 3 ? "md:grid-cols-3" : "md:grid-cols-2"
@@ -168,7 +169,7 @@ export function IdentityImagesSection({
           required={required?.[slot]}
           file={files[slot]}
           preview={previews[slot]}
-          locked={locked}
+          locked={locked || lockedSlots?.[slot]}
           onImageChange={file => onImageChange(slot, file)}
           facingMode={SLOT_FACING[slot]}
         />

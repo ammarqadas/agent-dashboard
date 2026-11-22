@@ -304,7 +304,7 @@ async function handleProxy(
   const upstreamTimeoutMs =
     joinedPath === 'agent/action/execute-generic'
       ? PAYOUT_UPSTREAM_TIMEOUT_MS
-      : joinedPath === 'agent/remittance/identity/upload'
+      : method === 'POST' && (joinedPath === 'agent/remittance/identity/upload' || /^agent\/wallets\/[^/]+\/identity$/.test(joinedPath))
         ? IDENTITY_UPLOAD_UPSTREAM_TIMEOUT_MS
         : UPSTREAM_TIMEOUT_MS
 

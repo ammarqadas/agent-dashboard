@@ -9,11 +9,11 @@ import {
 } from "./types"
 
 function emptyFiles(): IdentityImageFiles {
-  return { front: null, back: null, selfie: null }
+  return { front: null, back: null }
 }
 
 function emptyPreviews(): IdentityImagePreviews {
-  return { front: null, back: null, selfie: null }
+  return { front: null, back: null }
 }
 
 /**
@@ -33,7 +33,6 @@ export function useIdentityImages(
   const [previews, setPreviews] = useState<IdentityImagePreviews>(() => ({
     front: initialPreviews?.front ?? null,
     back: initialPreviews?.back ?? null,
-    selfie: initialPreviews?.selfie ?? null,
   }))
 
   const blobUrlsRef = useRef<Set<string>>(new Set())

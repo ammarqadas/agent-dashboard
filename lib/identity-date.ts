@@ -31,3 +31,11 @@ export function dateInputToISO(value: string): string {
   const [day, month, year] = value.split('-')
   return `${year}-${month}-${day}`
 }
+
+/** Empty issue date uses the server's six-year fallback; expiry is mandatory. */
+export function payoutExpiryError(expiryDate: string, today = new Date().toISOString().slice(0, 10)): string | null {
+  if (!isValidDateInput(expiryDate)) return 'أدخل تاريخ انتهاء الهوية كاملاً بصيغة DD-MM-YYYY'
+  const expiry = dateInputToISO(expiryDate)
+  if (expiry < today) return 'وثيقة الهوية منتهية الصلاحية. استخدم وثيقة سارية أو صحح تاريخ الانتهاء إذا أُدخل بالخطأ.'
+  return null
+}
