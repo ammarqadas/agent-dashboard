@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "dev:send-timeout": "node scripts/dev-send-timeout.cjs",
+    "test:agent-onboarding-policy": "node scripts/verify-agent-onboarding-policy.cjs",
     "build": "next build",
     "start": "next start",
     "lint": "next lint"

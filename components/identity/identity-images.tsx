@@ -23,7 +23,8 @@ type SectionProps = {
   required?: Partial<Record<IdentityImageSlot, boolean>>
   locked?: boolean
   lockedSlots?: Partial<Record<IdentityImageSlot, boolean>>
-  columns?: 2 | 3
+  columns?: 1 | 2 | 3
+  compact?: boolean
 }
 
 const SLOT_FACING: Record<IdentityImageSlot, "environment" | "user"> = {
@@ -39,6 +40,7 @@ function IdentityImageCard({
   locked,
   onImageChange,
   facingMode,
+  compact,
 }: {
   label: string
   required?: boolean
@@ -47,6 +49,7 @@ function IdentityImageCard({
   locked?: boolean
   onImageChange: (file: File | null) => void
   facingMode: "environment" | "user"
+  compact?: boolean
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [cameraOpen, setCameraOpen] = useState(false)
@@ -66,15 +69,18 @@ function IdentityImageCard({
   }
 
   const pick = () => inputRef.current?.click()
+  const buttonSize = compact ? "h-6 px-1.5 text-[10px] shadow-sm" : "h-7 text-xs px-2 shadow-sm"
 
   return (
-    <div className="space-y-1">
+    <div className={compact ? "space-y-0.5" : "space-y-1"}>
       <div className="text-xs font-medium">
         {label} {required && <span className="text-destructive">*</span>}
       </div>
 
       <div
         className={`relative aspect-[86/54] rounded-xl border-2 border-dashed overflow-hidden ${
+          compact ? "max-h-48" : ""
+        } ${
           preview ? "border-emerald-300 bg-emerald-500/5" : "border-border/60 bg-muted/30"
         }`}
       >
@@ -84,10 +90,10 @@ function IdentityImageCard({
             <img src={preview} alt={label} className="absolute inset-0 h-full w-full object-contain" />
             {!locked && (
               <div className="absolute bottom-1.5 inset-x-0 flex justify-center gap-1.5">
-                <Button type="button" size="sm" variant="secondary" className="h-7 text-xs px-2 shadow-sm" onClick={pick}>
+                <Button type="button" size="sm" variant="secondary" className={buttonSize} onClick={pick}>
                   استبدال
                 </Button>
-                <Button type="button" size="sm" variant="secondary" className="h-7 text-xs px-2 shadow-sm" onClick={() => setCameraOpen(true)}>
+                <Button type="button" size="sm" variant="secondary" className={buttonSize} onClick={() => setCameraOpen(true)}>
                   تصوير
                 </Button>
                 {file && (
@@ -95,7 +101,7 @@ function IdentityImageCard({
                     type="button"
                     size="sm"
                     variant="destructive"
-                    className="h-7 text-xs px-2 shadow-sm"
+                    className={buttonSize}
                     onClick={() => onImageChange(null)}
                   >
                     <Trash2 className="h-3 w-3" />
@@ -106,23 +112,23 @@ function IdentityImageCard({
             )}
           </>
         ) : (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <ImagePlus className="h-4 w-4" />
+          <div className={`absolute inset-0 flex flex-col items-center justify-center ${compact ? "gap-1.5" : "gap-2"} text-muted-foreground`}>
+            <div className={`flex ${compact ? "h-6 w-6" : "h-8 w-8"} items-center justify-center rounded-lg bg-primary/10 text-primary`}>
+              <ImagePlus className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} />
             </div>
             {!locked && (
               <div className="flex gap-1.5">
-                <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={pick}>
+                <Button type="button" size="sm" variant="outline" className={compact ? "h-6 gap-1 px-1.5 text-[10px]" : "h-7 gap-1 text-xs"} onClick={pick}>
                   <ImagePlus className="h-3 w-3" />
                   اختيار صورة
                 </Button>
-                <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => setCameraOpen(true)}>
+                <Button type="button" size="sm" variant="outline" className={compact ? "h-6 gap-1 px-1.5 text-[10px]" : "h-7 gap-1 text-xs"} onClick={() => setCameraOpen(true)}>
                   <Camera className="h-3 w-3" />
                   كاميرا
                 </Button>
               </div>
             )}
-            <p className="text-[10px]">JPG أو PNG أو WebP — حتى {MAX_ID_IMAGE_SIZE_MB} ميجابايت</p>
+            {!compact && <p className="text-[10px]">JPG أو PNG أو WebP — حتى {MAX_ID_IMAGE_SIZE_MB} ميجابايت</p>}
           </div>
         )}
 
@@ -158,10 +164,11 @@ export function IdentityImagesSection({
   locked,
   lockedSlots,
   columns = 2,
+  compact,
 }: SectionProps) {
-  const gridCols = columns === 3 ? "md:grid-cols-3" : "md:grid-cols-2"
+  const gridCols = columns === 3 ? "md:grid-cols-3" : columns === 2 ? "md:grid-cols-2" : ""
   return (
-    <div className={`grid gap-3 grid-cols-1 ${gridCols}`}>
+    <div className={`grid ${compact ? "gap-2" : "gap-3"} grid-cols-1 ${gridCols}`}>
       {slots.map(slot => (
         <IdentityImageCard
           key={slot}
@@ -172,6 +179,7 @@ export function IdentityImagesSection({
           locked={locked || lockedSlots?.[slot]}
           onImageChange={file => onImageChange(slot, file)}
           facingMode={SLOT_FACING[slot]}
+          compact={compact}
         />
       ))}
     </div>

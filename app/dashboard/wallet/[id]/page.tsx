@@ -11,6 +11,7 @@ import { apiClient } from "@/lib/api"
 import type { WalletIdentitySaveResult } from "@/lib/api"
 import type { LinkedIdentity } from "@/components/identity"
 import { toast } from "sonner"
+import { AgentRegistrationOtp } from '@/components/agent-registration-otp'
 
 export default function WalletDetailPage() {
   const params = useParams()
@@ -165,6 +166,9 @@ export default function WalletDetailPage() {
       {wallet.active === false && <Card>
         <CardHeader><CardTitle>تفعيل المحفظة</CardTitle><CardDescription>احفظ البيانات الشخصية وبيانات الوثيقة أولاً؛ التفعيل إجراء مستقل ويوقف إمكانية التعديل من الوكيل.</CardDescription></CardHeader>
         <CardContent className="space-y-3">
+          {wallet.registration?.mobileVerificationRequired && (wallet.registration.canVerifyMobile ?
+            <AgentRegistrationOtp key={walletId} walletId={walletId} mobileMasked={`******${String(wallet.mobile || '').slice(-3)}`} onVerified={() => { void loadWallet() }} />
+            : <p role="status" className="text-sm text-amber-700">يجب أن يؤكد الوكيل الذي أنشأ هذه المحفظة جوال العميل برمز تحقق قبل التفعيل.</p>)}
           {!wallet.identityLink?.identityRef && <p className="text-sm text-muted-foreground">سجّل هوية العميل قبل تفعيل المحفظة.</p>}
           {documentDirty && <p className="text-sm text-muted-foreground">احفظ التعديلات أو تراجع عنها قبل التفعيل.</p>}
           {wallet.registration?.nameMismatch && <p role="status" className="text-sm text-amber-700">اختلاف في الاسم — تتم المراجعة عند التفعيل</p>}

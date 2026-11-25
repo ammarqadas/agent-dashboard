@@ -20,6 +20,7 @@ import {
   matchPolicy,
   validateQuery,
   validateMultipart,
+  isIdentityUploadPath,
 } from '@/lib/security'
 
 export const runtime = 'nodejs'
@@ -293,6 +294,7 @@ async function handleProxy(
 
   let upstreamRes: Response
   const joinedPath = segments.join('/')
+  const identityUpload = method === 'POST' && isIdentityUploadPath(joinedPath)
   if (method === 'POST' && sessionToken && typeof body === 'string') {
     const simulated = simulateSendTimeout(joinedPath, JSON.parse(body), sessionToken,
       (request.headers.get('idempotency-key') || '').trim())
@@ -304,7 +306,7 @@ async function handleProxy(
   const upstreamTimeoutMs =
     joinedPath === 'agent/action/execute-generic'
       ? PAYOUT_UPSTREAM_TIMEOUT_MS
-      : method === 'POST' && (joinedPath === 'agent/remittance/identity/upload' || /^agent\/wallets\/[^/]+\/identity$/.test(joinedPath))
+      : identityUpload
         ? IDENTITY_UPLOAD_UPSTREAM_TIMEOUT_MS
         : UPSTREAM_TIMEOUT_MS
 
@@ -338,7 +340,7 @@ async function handleProxy(
     const timeoutMessage =
       joinedPath === 'agent/action/execute-generic'
         ? 'Operation timed out. Its final status is uncertain; verify the original operation before taking further action.'
-        : joinedPath === 'agent/remittance/identity/upload'
+        : identityUpload
           ? 'Identity upload timed out. Please try again.'
           : 'Upstream request timed out.'
     return json(

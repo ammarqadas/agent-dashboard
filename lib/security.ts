@@ -205,6 +205,14 @@ export const API_POLICY: RoutePolicy[] = [
   { pattern: ['agent', 'login'], methods: ['POST'], auth: 'public', body: 'json', isLogin: true },
   { pattern: ['agent', 'change-password'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
   { pattern: ['agent', 'create-wallet'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
+  { pattern: ['agent', 'wallet-registrations', ':id'], methods: ['GET'], auth: 'agent' },
+  { pattern: ['agent', 'wallet-registrations', ':id', 'otp', 'send'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
+  { pattern: ['agent', 'wallet-registrations', ':id', 'otp', 'verify'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
+  { pattern: ['agent', 'wallet-registrations', ':id', 'personal-data'], methods: ['PATCH'], auth: 'agent', body: 'json', sensitive: true },
+  { pattern: ['agent', 'wallet-registrations', ':id', 'identity'], methods: ['POST'], auth: 'agent', body: 'multipart', sensitive: true },
+  { pattern: ['agent', 'wallet-registrations', ':id', 'complete'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
+  { pattern: ['agent', 'wallets', ':id', 'otp', 'send'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
+  { pattern: ['agent', 'wallets', ':id', 'otp', 'verify'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
   { pattern: ['agent', 'wallet-search'], methods: ['GET'], auth: 'agent', query: ['mobile'] },
   { pattern: ['agent', 'identities', ':id'], methods: ['GET'], auth: 'agent' },
   { pattern: ['agent', 'identities', ':id', 'document-image'], methods: ['GET'], auth: 'agent', query: ['slot', 'variant', 'version'] },
@@ -250,6 +258,10 @@ export function matchPolicy(segments: string[]): RoutePolicy | null {
     if (ok) return policy
   }
   return null
+}
+
+export function isIdentityUploadPath(path: string): boolean {
+  return path === 'agent/remittance/identity/upload' || /^agent\/(wallets|wallet-registrations)\/[^/]+\/identity$/.test(path)
 }
 
 // ---------------------------------------------------------------------------

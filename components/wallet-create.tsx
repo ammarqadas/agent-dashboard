@@ -1,284 +1,167 @@
 "use client"
 
-import { useState, useCallback, useRef } from "react"
-import Link from "next/link"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Button } from "@/components/ui/button"
-import { toast } from "sonner"
-import { UserPlus, Save, User, MapPin, XCircle } from "lucide-react"
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { apiClient } from "@/lib/api"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { apiClient, type AgentWalletRegistration } from '@/lib/api'
+import { AgentRegistrationOtp } from '@/components/agent-registration-otp'
+import { WalletIdentity } from '@/components/wallet-identity'
+import type { LinkedIdentity } from '@/components/identity'
 
-function validateMobile(mobile: string): string | null {
-  if (!/^\d{9,15}$/.test(mobile)) return "رقم الجوال غير صحيح. يجب أن يحتوي على 9 إلى 15 رقم"
-  return null
+const cacheKey = 'agent-wallet-registration-id'
+type Stage = 'start' | 'verify_mobile' | 'identity' | 'complete'
+
+function registrationWallet(registration: AgentWalletRegistration) {
+  return { id: registration.id, name: registration.personalData?.fullName || registration.name, mobile: registration.mobileMasked,
+    active: false, identityLink: {} }
+}
+
+function registrationIdentity(registration: AgentWalletRegistration): LinkedIdentity {
+  const document = registration.document
+  return {
+    id: registration.id,
+    fullName: registration.personalData?.fullName || registration.name || '',
+    address: registration.personalData?.address || '',
+    dateOfBirth: registration.personalData?.dateOfBirth || null,
+    gender: (registration.personalData?.gender as 'male' | 'female') || null,
+    status: 'pending',
+    documentRef: 'registration',
+    linkedDocument: {
+      id: 'registration',
+      attachmentType: registration.documentType === 'passport' ? 'passport' : 'national',
+      number: registration.documentNumber || '',
+      issueDate: document?.issueDate || null,
+      expiryDate: document?.expiryDate || null,
+      issuePlace: document?.issuePlace || null,
+      files: [
+        ...(document?.frontSaved ? [{ slot: 'front', status: 'available' }] : []),
+        ...(document?.backSaved ? [{ slot: 'back', status: 'available' }] : []),
+      ],
+      status: 'pending',
+    },
+  }
 }
 
 export function WalletCreate() {
-  const [name, setName] = useState("")
-  const [mobile, setMobile] = useState("")
-  const [address, setAddress] = useState("")
-  const [documentType, setDocumentType] = useState<'national' | 'passport'>('national')
-  const [documentNumber, setDocumentNumber] = useState('')
-  const request = useRef({ fingerprint: '', key: '' })
+  const [registration, setRegistration] = useState<AgentWalletRegistration | null>(null)
+  const [stage, setStage] = useState<Stage>('start')
+  const [created, setCreated] = useState<AgentWalletRegistration['wallet']>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [resumeId, setResumeId] = useState('')
+  const [start, setStart] = useState({ name: '', mobile: '', documentType: 'national' as 'national'|'passport', documentNumber: '', address: '' })
+  const requestKey = useRef({ fingerprint: '', key: '' })
   const inFlight = useRef(false)
-  const [isCreating, setIsCreating] = useState(false)
-  const [errors, setErrors] = useState<{ name?: string; mobile?: string; documentNumber?: string }>({})
-  const [createdWallet, setCreatedWallet] = useState<any>(null)
-  const [formError, setFormError] = useState<string | null>(null)
+  const sequence = useRef(0)
+  const mounted = useRef(true)
 
-  const validate = (): boolean => {
-    const newErrors: typeof errors = {}
-    if (!name.trim()) newErrors.name = "يرجى إدخال اسم صاحب المحفظة"
-    const mobileErr = validateMobile(mobile)
-    if (mobileErr) newErrors.mobile = mobileErr
-    if (documentNumber.trim().length < 2 || documentNumber.trim().length > 100) newErrors.documentNumber = 'أدخل رقم وثيقة صحيحاً'
-    setErrors(newErrors)
-    return Object.keys(newErrors).length === 0
-  }
-
-  const handleCreate = useCallback(async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (inFlight.current) return
-    if (!validate()) return
-    inFlight.current = true
-    setIsCreating(true)
-    setCreatedWallet(null)
-    setFormError(null)
-    try {
-      const payload = {
-        name: name.trim(),
-        mobile: mobile.trim(),
-        documentType, documentNumber: documentNumber.trim(), address: address.trim() || undefined,
-      }
-      const fingerprint = JSON.stringify(payload)
-      if (request.current.fingerprint !== fingerprint) request.current = { fingerprint, key: crypto.randomUUID() }
-      const response = await apiClient.createWallet(payload,request.current.key)
-
-      if (response.success) {
-        const wallet = response.wallet || response.result
-        setCreatedWallet(wallet)
-
-        toast.success("تم إنشاء المحفظة بنجاح", {
-          description: `الاسم: ${wallet?.name || name} | الجوال: ${wallet?.mobile || mobile}`,
-          duration: 6000,
-        })
-
-        setName("")
-        setMobile("")
-        setAddress("")
-        setDocumentNumber('')
-        setDocumentType('national')
-        request.current = { fingerprint: '', key: '' }
-        setErrors({})
-      } else {
-        setFormError(response.message || "فشل في إنشاء المحفظة")
-      }
-    } catch {
-      setFormError("حدث خطأ أثناء إنشاء المحفظة. يرجى المحاولة مرة أخرى.")
-    } finally {
-      setIsCreating(false)
-      inFlight.current = false
+  function apply(value: AgentWalletRegistration) {
+    setRegistration(value); setError(''); setResumeId(value.id)
+    if (value.nextStep === 'completed' && value.wallet) {
+      setCreated(value.wallet); sessionStorage.removeItem(cacheKey); return
     }
-  }, [name, mobile, address, documentType, documentNumber])
-
-  if (createdWallet) {
-    return (
-      <Card className="border bg-card/80 shadow-sm">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <UserPlus className="h-5 w-5" />
-            تم إنشاء المحفظة بنجاح
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
-            <div className="grid gap-3 md:grid-cols-2">
-              <div>
-                <span className="text-xs text-muted-foreground">الاسم</span>
-                <p className="text-sm font-medium">{createdWallet.name}</p>
-              </div>
-              <div>
-                <span className="text-xs text-muted-foreground">الجوال</span>
-                <p className="text-sm font-mono" dir="ltr">{createdWallet.mobile}</p>
-              </div>
-              {createdWallet.address && (
-                <div>
-                  <span className="text-xs text-muted-foreground">العنوان</span>
-                  <p className="text-sm">{createdWallet.address}</p>
-                </div>
-              )}
-              <div>
-                <span className="text-xs text-muted-foreground">الحالة</span>
-                <p className="text-sm">
-                  <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">
-                    غير مفعّل
-                  </span>
-                </p>
-              </div>
-            </div>
-          </div>
-          <div className="flex justify-end gap-3">
-            <Button asChild><Link href={`/dashboard/wallet/${createdWallet.id}`}>استكمال البيانات والتفعيل</Link></Button>
-            <Button variant="outline" onClick={() => setCreatedWallet(null)}>
-              إنشاء محفظة أخرى
-            </Button>
-          </div>
-          <p className="text-sm text-muted-foreground">يعيّن العميل كلمة مروره بنفسه من التطبيق بعد تأكيد الجوال والوثيقة واستكمال بياناته.</p>
-        </CardContent>
-      </Card>
-    )
+    sessionStorage.setItem(cacheKey, value.id)
+    const next = value.nextStep === 'personal_data' ? 'identity' : value.nextStep
+    setStage(next === 'completed' ? 'complete' : next)
   }
 
-  return (
-    <div className="grid gap-6 lg:grid-cols-3">
-      <div className="lg:col-span-2">
-        <Card className="border bg-card/80 shadow-sm">
-          <CardHeader>
-            <CardTitle>إنشاء محفظة جديدة</CardTitle>
-            <CardDescription>إنشاء محفظة جديدة للعميل</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleCreate} className="space-y-4">
-              <fieldset disabled={isCreating} className="m-0 min-w-0 space-y-4 border-0 p-0">
-              <div className="rounded-lg border bg-muted/20 p-4">
-                <Label className="text-sm font-semibold flex items-center gap-2 mb-3">
-                  <User className="h-4 w-4" />
-                  بيانات العميل
-                </Label>
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="name" className="text-right block">اسم صاحب المحفظة</Label>
-                    <Input
-                      id="name"
-                      type="text"
-                      placeholder="الاسم الكامل"
-                      value={name}
-                      onChange={(e) => {
-                        setName(e.target.value)
-                        if (errors.name) setErrors((prev) => ({ ...prev, name: undefined }))
-                        if (formError) setFormError(null)
-                      }}
-                      className={errors.name ? "border-destructive" : ""}
-                    />
-                    {errors.name && <p className="text-sm text-destructive">{errors.name}</p>}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="mobile" className="text-right block">رقم الجوال</Label>
-                    <Input
-                      id="mobile"
-                      type="tel"
-                      placeholder="9-15 رقم"
-                      value={mobile}
-                      onChange={(e) => {
-                        setMobile(e.target.value)
-                        if (errors.mobile) setErrors((prev) => ({ ...prev, mobile: undefined }))
-                        if (formError) setFormError(null)
-                      }}
-                      dir="ltr"
-                      className={errors.mobile ? "border-destructive" : ""}
-                    />
-                    {errors.mobile && <p className="text-sm text-destructive">{errors.mobile}</p>}
-                  </div>
-                </div>
-              </div>
+  useEffect(() => {
+    mounted.current = true
+    let active = true
+    const id = sessionStorage.getItem(cacheKey)
+    if (id) {
+      setResumeId(id); setBusy(true)
+      void apiClient.getWalletRegistration(id).then(response => {
+        if (!active) return
+        if (response.success && response.registration) apply(response.registration)
+        else { setError(response.message || 'تعذر استئناف التسجيل'); if (response.httpStatus === 404) sessionStorage.removeItem(cacheKey) }
+      }).catch(() => { if (active) setError('تعذر استئناف التسجيل') }).finally(() => { if (active) setBusy(false) })
+    }
+    return () => { active = false; mounted.current = false }
+  }, [])
 
-              <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
-                <h3 className="text-sm font-semibold">وثيقة الهوية</h3>
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="space-y-2"><Label htmlFor="create-document-type">نوع الوثيقة</Label>
-                    <Select value={documentType} disabled={isCreating} onValueChange={value => setDocumentType(value as 'national' | 'passport')}>
-                      <SelectTrigger id="create-document-type"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="national">بطاقة شخصية</SelectItem><SelectItem value="passport">جواز سفر</SelectItem></SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2"><Label htmlFor="create-document-number">رقم الوثيقة</Label>
-                    <Input id="create-document-number" value={documentNumber} maxLength={100} dir="ltr" disabled={isCreating} onChange={event => { setDocumentNumber(event.target.value); setErrors(previous => ({ ...previous, documentNumber: undefined })) }} />
-                    {errors.documentNumber && <p className="text-sm text-destructive">{errors.documentNumber}</p>}
-                  </div>
-                </div>
-              </div>
+  async function run(action: () => ReturnType<typeof apiClient.getWalletRegistration>) {
+    if (inFlight.current) return
+    inFlight.current = true; setBusy(true); setError('')
+    const request = ++sequence.current
+    try {
+      const response = await action()
+      if (!mounted.current || request !== sequence.current) return
+      if (!response.success) {
+        setError(response.message || 'تعذر حفظ التسجيل')
+        if (response.code === 'MOBILE_VERIFICATION_REQUIRED') {
+          setRegistration(old => old ? { ...old, mobileVerified: false, canComplete: false, nextStep: 'verify_mobile' } : old)
+          setStage('verify_mobile')
+        }
+        return
+      }
+      if (response.registration) apply(response.registration)
+      if (response.wallet) { setCreated(response.wallet); sessionStorage.removeItem(cacheKey) }
+    } catch { if (mounted.current) setError('تعذر الاتصال بالخادم. تحقق من الحالة قبل إعادة المحاولة.') }
+    finally { inFlight.current = false; if (mounted.current) setBusy(false) }
+  }
 
-              <div className="rounded-lg border bg-muted/20 p-4">
-                <Label className="text-sm font-semibold flex items-center gap-2 mb-3">
-                  <MapPin className="h-4 w-4" />
-                  العنوان (اختياري)
-                </Label>
-                <div className="space-y-2">
-                  <Label htmlFor="address" className="text-right block">العنوان</Label>
-                  <Input
-                    id="address"
-                    type="text"
-                    placeholder="المدينة / المنطقة"
-                    value={address}
-                    onChange={(e) => {
-                      setAddress(e.target.value)
-                      if (formError) setFormError(null)
-                    }}
-                  />
-                </div>
-              </div>
+  function reset() {
+    sequence.current++
+    sessionStorage.removeItem(cacheKey); setRegistration(null); setCreated(undefined); setStage('start'); setResumeId(''); setError('')
+    setStart({ name: '', mobile: '', documentType: 'national', documentNumber: '', address: '' })
+    requestKey.current = { fingerprint: '', key: '' }
+  }
 
-              {formError && (
-                <Alert variant="destructive" className="rounded-xl">
-                  <XCircle className="h-4 w-4" />
-                  <AlertDescription className="font-medium">{formError}</AlertDescription>
-                </Alert>
-              )}
+  const field = (id: string, label: string, value: string, onChange: (value: string) => void, type = 'text', required = true) => <div className="space-y-2" key={id}>
+    <Label htmlFor={id}>{label}</Label><Input id={id} type={type} value={value} required={required} disabled={busy} onChange={event => onChange(event.target.value)} />
+  </div>
+  const selectClass = 'h-10 w-full rounded-md border bg-background px-3 text-sm'
 
-              <div className="flex justify-end">
-                <Button type="submit" className="min-w-40 gap-2" disabled={isCreating}>
-                  {isCreating ? (
-                    <>جاري الإنشاء...</>
-                  ) : (
-                    <>
-                      <Save className="h-4 w-4" />
-                      إنشاء المحفظة
-                    </>
-                  )}
-                </Button>
-              </div>
-              </fieldset>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
+  if (created) return <Card><CardHeader><CardTitle>تم إنشاء المحفظة</CardTitle><CardDescription>{created.active ? 'المحفظة مفعّلة.' : 'الحساب غير مفعّل حتى استكمال قرار التفعيل.'}</CardDescription></CardHeader>
+    <CardContent className="space-y-4"><p>{created.name} · <span dir="ltr">{created.mobile}</span></p>
+      <Button asChild><Link href={`/dashboard/wallet/${created.id}`}>تفاصيل المحفظة والتفعيل</Link></Button>
+      <Button variant="outline" onClick={reset}>تسجيل عميل آخر</Button>
+      <p className="text-sm text-muted-foreground">يؤكد العميل بياناته ويعيّن كلمة مروره بنفسه من التطبيق.</p>
+    </CardContent></Card>
 
-      <div className="lg:col-span-1">
-        <Card className="border bg-card/80 shadow-sm lg:sticky lg:top-24">
-          <CardHeader>
-            <CardTitle className="text-sm flex items-center gap-2">
-              <UserPlus className="h-4 w-4" />
-              معاينة
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <span className="text-xs text-muted-foreground">الاسم</span>
-              <p className="text-sm mt-0.5">{name || "—"}</p>
-            </div>
-            <div>
-              <span className="text-xs text-muted-foreground">الجوال</span>
-              <p className="font-mono text-sm mt-0.5" dir="ltr">{mobile || "—"}</p>
-            </div>
-            <div>
-              <span className="text-xs text-muted-foreground">وثيقة الهوية</span>
-              <p className="text-sm mt-0.5">{documentType === 'passport' ? 'جواز سفر' : 'بطاقة شخصية'} / <bdi>{documentNumber || '—'}</bdi></p>
-            </div>
-            <div>
-              <span className="text-xs text-muted-foreground">العنوان</span>
-              <p className="text-sm mt-0.5">{address || "—"}</p>
-            </div>
-            <div className="pt-3 border-t">
-              <p className="text-sm font-bold text-center text-primary">
-                {name && mobile ? `${name}` : "املأ الحقول للمعاينة"}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
-  )
+  return <Card><CardHeader><CardTitle>تسجيل محفظة عميل</CardTitle><CardDescription>بيانات العميل ← التحقق من الجوال ← البيانات والهوية ← إنشاء المحفظة</CardDescription></CardHeader>
+    <CardContent className="space-y-5">
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {resumeId && <Button variant="outline" disabled={busy} onClick={() => void run(() => apiClient.getWalletRegistration(resumeId))}>تحديث حالة التسجيل</Button>}
+      {registration && <p className="text-sm text-muted-foreground">{registration.name} · <span dir="ltr">{registration.mobileMasked}</span> · {registration.documentType === 'passport' ? 'جواز سفر' : 'هوية وطنية'} <span dir="ltr">{registration.documentNumberMasked}</span></p>}
+      {stage === 'start' && <form className="space-y-4" onSubmit={event => {
+        event.preventDefault()
+        const payload = { ...start, name: start.name.trim(), mobile: start.mobile.trim(), documentNumber: start.documentNumber.trim(), address: start.address.trim() }
+        const fingerprint = JSON.stringify(payload)
+        if (requestKey.current.fingerprint !== fingerprint) requestKey.current = { fingerprint, key: crypto.randomUUID() }
+        void run(() => apiClient.createWallet(payload, requestKey.current.key))
+      }}>
+        <fieldset disabled={busy} className="grid gap-4 md:grid-cols-2">
+          {field('create-name', 'اسم العميل الكامل', start.name, value => setStart(old => ({ ...old, name: value })))}
+          {field('create-mobile', 'جوال العميل', start.mobile, value => setStart(old => ({ ...old, mobile: value })), 'tel')}
+          <div className="space-y-2"><Label htmlFor="create-type">نوع الوثيقة</Label><select id="create-type" className={selectClass} value={start.documentType} onChange={event => setStart(old => ({ ...old, documentType: event.target.value as 'national' | 'passport' }))}><option value="national">هوية وطنية</option><option value="passport">جواز سفر</option></select></div>
+          {field('create-number', 'رقم الوثيقة', start.documentNumber, value => setStart(old => ({ ...old, documentNumber: value })))}
+          {field('create-address', 'العنوان — اختياري', start.address, value => setStart(old => ({ ...old, address: value })), 'text', false)}
+        </fieldset><Button disabled={busy} type="submit">{busy ? 'جاري الحفظ...' : 'حفظ المسودة والتحقق من الجوال'}</Button>
+      </form>}
+      {registration && stage === 'verify_mobile' && <AgentRegistrationOtp key={registration.id} registrationId={registration.id} mobileMasked={registration.mobileMasked} resendAfter={registration.resendAfter} onVerified={value => { sequence.current++; apply(value) }} />}
+      {registration && stage === 'identity' && <WalletIdentity
+        key={registration.id}
+        wallet={registrationWallet(registration)}
+        identity={registrationIdentity(registration)}
+        registration={registration}
+        loading={busy}
+        compact
+        onSaved={() => {}}
+        onRegistered={() => void run(() => apiClient.getWalletRegistration(registration.id))}
+      />}
+      {registration && stage === 'complete' && <div className="space-y-3">
+        <p>اكتمل التحقق من الجوال والبيانات المطلوبة. ستُنشأ المحفظة وحساباتها الآن بحالة غير مفعّلة.</p>
+        {registration.nameMismatch && <p className="text-sm text-amber-700">اختلاف الاسم يتطلب مراجعة المسؤول قبل التفعيل.</p>}
+        {registration.documentExpired && <p className="text-sm text-amber-700">الوثيقة منتهية الصلاحية وتتطلب قرار المسؤول قبل التفعيل.</p>}
+        <Button disabled={busy || !registration.canComplete} onClick={() => void run(() => apiClient.completeWalletRegistration(registration.id))}>{busy ? 'جاري الإنشاء...' : 'إنشاء المحفظة'}</Button>
+      </div>}
+      {registration?.mobileVerified && <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => setStage('identity')}>البيانات والهوية</Button>{registration.canComplete && <Button variant="outline" disabled={busy} onClick={() => setStage('complete')}>مراجعة وإنشاء</Button>}</div>}
+      {registration && <Button variant="ghost" disabled={busy} onClick={reset}>بدء تسجيل آخر</Button>}
+    </CardContent>
+  </Card>
 }

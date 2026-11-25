@@ -27,6 +27,15 @@ export interface ApiResponse<T = any> {
   data?: T
   [key: string]: any
 }
+export type AgentWalletRegistration = {
+  id: string; name?: string; mobile: string; mobileMasked: string; mobileVerified: boolean
+  documentType?: 'national' | 'passport'; documentNumberMasked?: string; documentNumber?: string; expiresAt?: string; proofExpiresAt?: string
+  resendAfter: number; nextStep: 'verify_mobile' | 'personal_data' | 'identity' | 'complete' | 'completed'; canComplete: boolean
+  personalData?: { fullName?: string; address?: string; gender?: string; dateOfBirth?: string; attributes?: Record<string,string> }
+  document?: { issueDate?: string; expiryDate?: string; issuePlace?: string; frontSaved?: boolean; backSaved?: boolean } | null
+  missingProfileFields?: string[]; documentIssues?: string[]; nameMismatch?: boolean; documentExpired?: boolean
+  wallet?: { id: number; name: string; mobile: string; active: boolean }
+}
 
 export interface AgentCommissionGroup {
   key: string
@@ -305,6 +314,28 @@ class ApiClient {
   async getWallet(id: string | number, depth: number = 2, signal?: AbortSignal) {
     const d = Math.min(5, Math.max(0, Math.floor(Number(depth) || 0)))
     return this.request(`/agent/wallets/${encodeId(id)}?depth=${d}`, { signal })
+  }
+  async getWalletRegistration(id: string) {
+    return this.request(`/agent/wallet-registrations/${encodeId(id)}`)
+  }
+  async walletRegistrationOtp(id: string,action: 'send' | 'verify',otp?: string) {
+    return this.request(`/agent/wallet-registrations/${encodeId(id)}/otp/${action}`,{ method: 'POST',body: JSON.stringify(action === 'verify' ? { otp } : {}) })
+  }
+  async existingWalletOtp(id: string,action: 'send' | 'verify',otp?: string) {
+    return this.request(`/agent/wallets/${encodeId(id)}/otp/${action}`,{ method: 'POST',body: JSON.stringify(action === 'verify' ? { otp } : {}) })
+  }
+  async saveRegistrationPersonal(id: string,data: { fullName: string; address: string; gender: string; dateOfBirth: string }) {
+    return this.request(`/agent/wallet-registrations/${encodeId(id)}/personal-data`,{ method: 'PATCH',body: JSON.stringify(data) })
+  }
+  async saveRegistrationIdentity(id: string,fields: Record<string,string>,files: { front?: File | null; back?: File | null }) {
+    const form = new FormData()
+    for (const [key,value] of Object.entries(fields)) if (value) form.set(key,value)
+    if (files.front) form.set('idImageFront',files.front)
+    if (files.back) form.set('idImageBack',files.back)
+    return this.request(`/agent/wallet-registrations/${encodeId(id)}/identity`,{ method: 'POST',body: form,timeoutMs: IDENTITY_UPLOAD_TIMEOUT_MS })
+  }
+  async completeWalletRegistration(id: string) {
+    return this.request(`/agent/wallet-registrations/${encodeId(id)}/complete`,{ method: 'POST',headers: { 'Idempotency-Key': id },body: '{}' })
   }
 
   // Identity records are referenced by wallet.identityLink.identityRef.
