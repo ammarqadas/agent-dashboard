@@ -567,9 +567,15 @@ class ApiClient {
     })
   }
 
-  async agentRemittanceIdentityLookup(searchToken: string, type: 'national' | 'passport', idNumber: string) {
+  async agentRemittanceIdentityLookup(searchToken: string, type: 'national' | 'passport', idNumber: string,
+    confirmation?: { documentId: string; documentVersion: number }) {
     const form = new FormData()
     for (const [key,value] of Object.entries({ searchToken,type,idNumber,lookupOnly: 'true' })) form.set(key,value)
+    if (confirmation) {
+      form.set('confirmHolder','true')
+      form.set('documentId',confirmation.documentId)
+      form.set('documentVersion',String(confirmation.documentVersion))
+    }
     return this.request('/agent/remittance/identity/upload',{ method: 'POST', body: form, headers: {}, redirectOnUnauthorized: false })
   }
 

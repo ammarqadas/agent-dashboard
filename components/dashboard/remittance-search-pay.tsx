@@ -1404,6 +1404,11 @@ export function RemittanceSearchPay() {
   // receiver's images (server allows unless the bound doc is verified).
   const [forceCollect, setForceCollect] = useState(false)
   const [documentCheck, setDocumentCheck] = useState<{ key: string; missing: string[] } | null>(null)
+  const [holderReview, setHolderReview] = useState<{
+    key: string; documentId: string; documentVersion: number; holderName: string; receiverName: string;
+    previews: { front: string | null; back: string | null }
+  } | null>(null)
+  const [holderReviewed, setHolderReviewed] = useState(false)
 
   useEffect(() => {
     try {
@@ -1861,16 +1866,33 @@ export function RemittanceSearchPay() {
     }
   }
 
-  const checkDocument = async () => {
+  const checkDocument = async (confirmHolder = false) => {
     if (!searchResult || !idNumber.trim() || isConfirming) return
+    if (confirmHolder && (!holderReviewed || !holderReview || holderReview.key !== documentKey)) return
     const number = idNumber.trim()
     setIsConfirming(true)
     setDocumentCheck(null)
     try {
-      const res = await apiClient.agentRemittanceIdentityLookup(searchResult.searchToken,idType,number)
-      if (!res.success || !res.data) { toast.error(res.message || 'تعذر التحقق من الوثيقة'); return }
+      const res = await apiClient.agentRemittanceIdentityLookup(searchResult.searchToken,idType,number,
+        confirmHolder && holderReview ? { documentId: holderReview.documentId,documentVersion: holderReview.documentVersion } : undefined)
+      if (!res.success || !res.data) {
+        if (confirmHolder) { setHolderReview(null); setHolderReviewed(false) }
+        toast.error(res.message || 'تعذر التحقق من الوثيقة'); return
+      }
       const data = res.data as { outcome: string; document?: IdentityPreview;
-        identityAuthorizationToken?: string; identityId?: string; requiredImages?: string[] }
+        identityAuthorizationToken?: string; identityId?: string; requiredImages?: string[];
+        documentId?: string; documentVersion?: number; holderName?: string; receiverName?: string;
+        hasFrontImage?: boolean; hasBackImage?: boolean }
+      if (data.outcome === 'holder_confirmation_required') {
+        if (!data.documentId || data.documentVersion === undefined || !data.holderName || !data.receiverName) throw new Error('Missing holder review data')
+        setIdentityAuth(null)
+        setHolderReviewed(false)
+        setHolderReview({ key: documentKey,documentId: data.documentId,documentVersion: data.documentVersion,
+          holderName: data.holderName,receiverName: data.receiverName,previews: storedPreviews(searchResult.searchToken,data) })
+        return
+      }
+      setHolderReview(null)
+      setHolderReviewed(false)
       identityImages.reset()
       if (data.outcome === 'existing' && data.document) {
         const document = data.document
@@ -2004,6 +2026,8 @@ export function RemittanceSearchPay() {
     setSearchResult(null)
     setPayResult(null)
     setIdNumber("")
+    setHolderReview(null)
+    setHolderReviewed(false)
     setIdType("national")
     setIssueDate("")
     setExpiryDate("")
@@ -2124,6 +2148,33 @@ export function RemittanceSearchPay() {
           onPaySubmit={handlePaySubmit}
           onReset={handleReset}
         />
+
+        <Dialog open={Boolean(holderReview && holderReview.key === documentKey)} onOpenChange={open => {
+          if (!open && !isConfirming) { setHolderReview(null); setHolderReviewed(false) }
+        }}>
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" dir="rtl">
+            <DialogHeader>
+              <DialogTitle>تأكيد مطابقة صاحب الوثيقة لمستلم الحوالة</DialogTitle>
+              <DialogDescription>الاسم المسجل يختلف عن اسم مستلم الحوالة. راجع أصل الوثيقة وصورها قبل المتابعة. لن تتغير بيانات الوثيقة أو المحفظة.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div><p className="text-sm text-muted-foreground">اسم صاحب الوثيقة</p><p className="font-semibold">{holderReview?.holderName}</p></div>
+              <div><p className="text-sm text-muted-foreground">اسم مستلم الحوالة</p><p className="font-semibold">{holderReview?.receiverName}</p></div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {holderReview?.previews.front && <a href={holderReview.previews.front} target="_blank" rel="noreferrer"><img src={holderReview.previews.front} alt="الوجه الأمامي للوثيقة" className="max-h-64 w-full object-contain" /></a>}
+              {holderReview?.previews.back && <a href={holderReview.previews.back} target="_blank" rel="noreferrer"><img src={holderReview.previews.back} alt="الوجه الخلفي للوثيقة" className="max-h-64 w-full object-contain" /></a>}
+            </div>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={holderReviewed} disabled={isConfirming} onChange={event => setHolderReviewed(event.target.checked)} />
+              <span>راجعت أصل الوثيقة وأؤكد أن صاحبها هو مستلم الحوالة</span>
+            </label>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" disabled={isConfirming} onClick={() => { setHolderReview(null); setHolderReviewed(false) }}>إلغاء واستخدام وثيقة أخرى</Button>
+              <Button type="button" disabled={!holderReviewed || isConfirming} onClick={() => void checkDocument(true)}>{isConfirming ? 'جاري التحقق...' : 'تأكيد المطابقة والمتابعة'}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <PayConfirmDialog
           open={showConfirmDialog}
