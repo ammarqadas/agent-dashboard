@@ -187,6 +187,12 @@ function getOrCreatePayoutKey(result: SearchResult): string {
   return key
 }
 
+type PayoutDocumentChoice = { documentId: string; documentVersion: number; holderName: string; status?: string; expiryDate?: string; mobileMasked?: string }
+type PayoutDocumentReview = {
+  outcome: string; candidates?: PayoutDocumentChoice[]; documentId?: string; documentVersion?: number;
+  holderName?: string; receiverName?: string; hasFrontImage?: boolean; hasBackImage?: boolean
+}
+
 // An ambiguous document list must never be resolved by array order.
 function candidateDocument(candidate?: IdentityCandidate): IdentityDocument | undefined {
   return candidate?.documents?.length === 1 ? candidate.documents[0] : undefined
@@ -1409,6 +1415,9 @@ export function RemittanceSearchPay() {
     previews: { front: string | null; back: string | null }
   } | null>(null)
   const [holderReviewed, setHolderReviewed] = useState(false)
+  const [documentChoices, setDocumentChoices] = useState<{ key: string; candidates: PayoutDocumentChoice[] } | null>(null)
+  const [documentChoiceId, setDocumentChoiceId] = useState('')
+  const [payoutDocumentChoice, setPayoutDocumentChoice] = useState<{ key: string; documentId: string; documentVersion: number } | null>(null)
 
   useEffect(() => {
     try {
@@ -1586,6 +1595,25 @@ export function RemittanceSearchPay() {
       front: doc?.hasFrontImage ? `${imageBase}&slot=front` : null,
       back: doc?.hasBackImage ? `${imageBase}&slot=back` : null,
     }
+  }
+
+  const presentDocumentReview = (data: PayoutDocumentReview) => {
+    if (!searchResult) return false
+    if (data.outcome === 'document_selection_required') {
+      if (!data.candidates?.length) throw new Error('Missing document choices')
+      setIdentityAuth(null); setDocumentCheck(null); setHolderReview(null); setHolderReviewed(false)
+      setPayoutDocumentChoice(null); setDocumentChoiceId('')
+      setDocumentChoices({ key: documentKey,candidates: data.candidates })
+      return true
+    }
+    if (data.outcome === 'holder_confirmation_required') {
+      if (!data.documentId || data.documentVersion === undefined || !data.holderName || !data.receiverName) throw new Error('Missing holder review data')
+      setIdentityAuth(null); setDocumentCheck(null); setDocumentChoices(null); setDocumentChoiceId(''); setHolderReviewed(false)
+      setHolderReview({ key: documentKey,documentId: data.documentId,documentVersion: data.documentVersion,
+        holderName: data.holderName,receiverName: data.receiverName,previews: storedPreviews(searchResult.searchToken,data) })
+      return true
+    }
+    return false
   }
 
   // Fill the identity form fields from a stored document (existing/ambiguous
@@ -1866,31 +1894,28 @@ export function RemittanceSearchPay() {
     }
   }
 
-  const checkDocument = async (confirmHolder = false) => {
+  const checkDocument = async (confirmHolder = false, choice?: PayoutDocumentChoice) => {
     if (!searchResult || !idNumber.trim() || isConfirming) return
     if (confirmHolder && (!holderReviewed || !holderReview || holderReview.key !== documentKey)) return
     const number = idNumber.trim()
     setIsConfirming(true)
     setDocumentCheck(null)
     try {
+      const selected = confirmHolder && holderReview ? holderReview : choice ?? (payoutDocumentChoice?.key === documentKey ? payoutDocumentChoice : undefined)
+      if (choice) setPayoutDocumentChoice({ key: documentKey,documentId: choice.documentId,documentVersion: choice.documentVersion })
       const res = await apiClient.agentRemittanceIdentityLookup(searchResult.searchToken,idType,number,
-        confirmHolder && holderReview ? { documentId: holderReview.documentId,documentVersion: holderReview.documentVersion } : undefined)
+        selected ? { documentId: selected.documentId,documentVersion: selected.documentVersion,confirmHolder } : undefined)
       if (!res.success || !res.data) {
         if (confirmHolder) { setHolderReview(null); setHolderReviewed(false) }
+        setPayoutDocumentChoice(null); setDocumentChoices(null); setDocumentChoiceId('')
         toast.error(res.message || 'تعذر التحقق من الوثيقة'); return
       }
       const data = res.data as { outcome: string; document?: IdentityPreview;
         identityAuthorizationToken?: string; identityId?: string; requiredImages?: string[];
         documentId?: string; documentVersion?: number; holderName?: string; receiverName?: string;
-        hasFrontImage?: boolean; hasBackImage?: boolean }
-      if (data.outcome === 'holder_confirmation_required') {
-        if (!data.documentId || data.documentVersion === undefined || !data.holderName || !data.receiverName) throw new Error('Missing holder review data')
-        setIdentityAuth(null)
-        setHolderReviewed(false)
-        setHolderReview({ key: documentKey,documentId: data.documentId,documentVersion: data.documentVersion,
-          holderName: data.holderName,receiverName: data.receiverName,previews: storedPreviews(searchResult.searchToken,data) })
-        return
-      }
+        hasFrontImage?: boolean; hasBackImage?: boolean; candidates?: PayoutDocumentChoice[] }
+      if (presentDocumentReview(data)) return
+      setDocumentChoices(null); setDocumentChoiceId('')
       setHolderReview(null)
       setHolderReviewed(false)
       identityImages.reset()
@@ -1979,8 +2004,15 @@ export function RemittanceSearchPay() {
             searchResult.identityStatus === "ambiguous" && selectedIdentityId
               ? selectedIdentityId
               : undefined,
+          ...(payoutDocumentChoice?.key === documentKey ? {
+            documentId: payoutDocumentChoice.documentId,documentVersion: payoutDocumentChoice.documentVersion,
+          } : {}),
         })
         const uploadPayload: any = uploadRes.data || uploadRes
+        if (uploadRes.success && presentDocumentReview(uploadPayload)) {
+          setShowConfirmDialog(false)
+          return
+        }
         const uploadToken = uploadRes.success
           ? uploadPayload.identityAuthorizationToken
           : undefined
@@ -2028,6 +2060,7 @@ export function RemittanceSearchPay() {
     setIdNumber("")
     setHolderReview(null)
     setHolderReviewed(false)
+    setDocumentChoices(null); setDocumentChoiceId(''); setPayoutDocumentChoice(null)
     setIdType("national")
     setIssueDate("")
     setExpiryDate("")
@@ -2129,6 +2162,7 @@ export function RemittanceSearchPay() {
           canCollectNew={Boolean(searchResult.canCollectNew)}
           onToggleCollectMode={() => {
             setDocumentCheck(null)
+            setPayoutDocumentChoice(null); setDocumentChoices(null); setDocumentChoiceId(''); setHolderReview(null); setHolderReviewed(false)
             identityImages.reset()
             setIdNumber('')
             setIdentityAuth(null)
@@ -2140,14 +2174,43 @@ export function RemittanceSearchPay() {
           onCandidateSelect={handleCandidateSelect}
           onConfirmIdNumberChange={setConfirmIdNumber}
           onConfirmIdentity={handleConfirmIdentity}
-          onIdNumberChange={setIdNumber}
-          onIdTypeChange={(v) => setIdType(v)}
+          onIdNumberChange={value => { setIdNumber(value); setPayoutDocumentChoice(null); setDocumentCheck(null) }}
+          onIdTypeChange={value => { setIdType(value); setPayoutDocumentChoice(null); setDocumentCheck(null) }}
           onExpiryDateChange={setExpiryDate}
           imageFiles={identityImages.files}
           onImageChange={identityImages.set}
           onPaySubmit={handlePaySubmit}
           onReset={handleReset}
         />
+
+        <Dialog open={Boolean(documentChoices && documentChoices.key === documentKey)} onOpenChange={open => {
+          if (!open && !isConfirming) { setDocumentChoices(null); setDocumentChoiceId(''); setPayoutDocumentChoice(null) }
+        }}>
+          <DialogContent dir="rtl">
+            <DialogHeader>
+              <DialogTitle>اختر وثيقة المستلم المطابقة للأصل</DialogTitle>
+              <DialogDescription>توجد عدة سجلات نشطة لهذا الرقم ولا يمكن تحديد سجل واحد مطابق للاسم تلقائياً. اختر الوثيقة بعد مراجعة بيانات صاحبها.</DialogDescription>
+            </DialogHeader>
+            <div className="max-h-80 space-y-3 overflow-y-auto">
+              {documentChoices?.candidates.map(candidate => <label key={candidate.documentId} className="flex gap-3 rounded-lg border p-3">
+                <input type="radio" name="payout-document" value={candidate.documentId} checked={documentChoiceId === candidate.documentId} disabled={isConfirming} onChange={() => setDocumentChoiceId(candidate.documentId)} />
+                <span className="space-y-1 text-sm">
+                  <strong className="block">{candidate.holderName}</strong>
+                  {candidate.mobileMasked && <span className="block">جوال مسجل: <bdi dir="ltr">{candidate.mobileMasked}</bdi> — لا يلزم أن يطابق جوال الحوالة</span>}
+                  <span className="block">{candidate.status === 'verified' ? 'موثقة' : 'قيد المراجعة'}{candidate.expiryDate ? ` — الانتهاء: ${candidate.expiryDate.slice(0,10)}` : ''}</span>
+                  <bdi className="block break-all text-xs text-muted-foreground">{candidate.documentId}</bdi>
+                </span>
+              </label>)}
+            </div>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" disabled={isConfirming} onClick={() => { setDocumentChoices(null); setDocumentChoiceId(''); setPayoutDocumentChoice(null) }}>إلغاء</Button>
+              <Button type="button" disabled={!documentChoiceId || isConfirming} onClick={() => {
+                const choice = documentChoices?.candidates.find(candidate => candidate.documentId === documentChoiceId)
+                if (choice) void checkDocument(false,choice)
+              }}>{isConfirming ? 'جاري التحقق...' : 'اختيار الوثيقة والمتابعة'}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <Dialog open={Boolean(holderReview && holderReview.key === documentKey)} onOpenChange={open => {
           if (!open && !isConfirming) { setHolderReview(null); setHolderReviewed(false) }
@@ -2170,7 +2233,7 @@ export function RemittanceSearchPay() {
               <span>راجعت أصل الوثيقة وأؤكد أن صاحبها هو مستلم الحوالة</span>
             </label>
             <DialogFooter className="gap-2">
-              <Button type="button" variant="outline" disabled={isConfirming} onClick={() => { setHolderReview(null); setHolderReviewed(false) }}>إلغاء واستخدام وثيقة أخرى</Button>
+              <Button type="button" variant="outline" disabled={isConfirming} onClick={() => { setHolderReview(null); setHolderReviewed(false); setPayoutDocumentChoice(null) }}>إلغاء واستخدام وثيقة أخرى</Button>
               <Button type="button" disabled={!holderReviewed || isConfirming} onClick={() => void checkDocument(true)}>{isConfirming ? 'جاري التحقق...' : 'تأكيد المطابقة والمتابعة'}</Button>
             </DialogFooter>
           </DialogContent>
