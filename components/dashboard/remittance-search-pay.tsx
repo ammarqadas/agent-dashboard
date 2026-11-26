@@ -1112,7 +1112,8 @@ function PayConfirmDialog({
             </Button>
           </DialogClose>
           <Button
-            onClick={onConfirm}
+            type="button"
+            onClick={() => onConfirm()}
             disabled={isPaying}
             className="bg-gradient-to-r from-primary to-emerald-600 hover:to-emerald-700"
           >
@@ -2034,7 +2035,7 @@ export function RemittanceSearchPay() {
         return
       }
 
-      if (prepareOnly) { setShowConfirmDialog(true); return }
+      if (prepareOnly === true) { setShowConfirmDialog(true); return }
       await submitAuthorizedPayout(auth, true)
     } catch (err: any) {
       toast.error(err.message || "حدث خطأ أثناء الدفع")
@@ -2254,7 +2255,7 @@ export function RemittanceSearchPay() {
           frontPreview={frontPreview}
           backPreview={backPreview}
           isPaying={isPaying}
-          onConfirm={handleConfirmPay}
+          onConfirm={() => void handleConfirmPay(false)}
         />
       </>
     )
