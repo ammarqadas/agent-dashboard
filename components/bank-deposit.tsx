@@ -48,8 +48,12 @@ export function BankDeposit() {
     if (!response.success) throw new Error(response.message || "تعذر تحميل حسابات الوكيل")
     const list = response.docs || response.data || []
     if (!Array.isArray(list)) throw new Error("تعذر قراءة حسابات الوكيل")
-    const active = list.filter((account: Account) => account.active === true && account.code != null && String(account.code) !== "")
-      .map((account: Account) => ({ ...account, code: String(account.code) }))
+    const active: Account[] = list.flatMap((account: Account & { balances?: Array<{ id: number; paymentId?: string; balance: string; active: boolean; currencyId: number; currencyCode: string; currencyName: string }> }): Account[] => {
+      if (Array.isArray(account.balances)) return account.active ? account.balances.filter(balance => balance.active && balance.paymentId)
+        .map(balance => ({ id: balance.id, name: account.name, active: true, code: balance.paymentId!, balance: balance.balance,
+          currency: { id: balance.currencyId, code: balance.currencyCode, name: balance.currencyName } })) : []
+      return account.active && account.code ? [{ ...account, code: String(account.code) }] : []
+    })
     setAccounts(active)
     return active as Account[]
   }

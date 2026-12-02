@@ -165,8 +165,8 @@ export function AgentAccount() {
             </div>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {accounts.map((account: any) => {
-                const currencyObj = account.currency
+              {accounts.flatMap((account: any) => (Array.isArray(account.balances) ? account.balances.map((balance: any) => ({ account, balance })) : [{ account, balance: null }])).map(({ account, balance }: any) => {
+                const currencyObj = balance ? { id: balance.currencyId, code: balance.currencyCode, name: balance.currencyName } : account.currency
                 let currencyCode: string | null = null
                 let currencyName: string | null = null
                 let currencyId: string | null = null
@@ -193,9 +193,9 @@ export function AgentAccount() {
                       </div>
                       <Badge
                         variant="outline"
-                        className={account.active ? "badge-success" : "bg-muted text-muted-foreground"}
+                        className={account.active && balance?.active !== false ? "badge-success" : "bg-muted text-muted-foreground"}
                       >
-                        {account.active ? "نشط" : "غير نشط"}
+                          {account.active && balance?.active !== false ? "نشط" : "غير نشط"}
                       </Badge>
                     </div>
 
@@ -204,7 +204,7 @@ export function AgentAccount() {
                         <p className="text-xs text-muted-foreground">الرصيد</p>
                         <div className="flex flex-wrap items-baseline gap-2">
                           <span className="text-lg font-bold text-primary break-all" dir="ltr">
-                            {Number(account.balance || 0).toLocaleString("en-US")}
+                            {Number(balance ? balance.balance : account.balance || 0).toLocaleString("en-US")}
                           </span>
                           {currencyCode && (
                             <span className="text-xs font-medium text-muted-foreground" dir="ltr">
@@ -218,7 +218,7 @@ export function AgentAccount() {
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 text-xs">
-                        {account.code && <span className="text-muted-foreground">كود الحساب: <span className="font-mono" dir="ltr">{account.code}</span></span>}
+                        {account.code && <span className="text-muted-foreground">كود الحساب: <span className="font-mono" dir="ltr">{balance?.paymentId || account.code}</span></span>}
                         {currencyId && <span className="font-medium text-primary">عرض كشف الحساب ←</span>}
                       </div>
                     </div>
@@ -228,7 +228,7 @@ export function AgentAccount() {
                 if (currencyId) {
                   return (
                     <Link
-                      key={account.id}
+                      key={balance?.id ?? account.id}
                       href={`/dashboard/transactions?currencyId=${encodeURIComponent(currencyId)}`}
                       className={cardClassName}
                       aria-label={`عرض كشف حساب ${account.name || ""}`}
@@ -240,7 +240,7 @@ export function AgentAccount() {
 
                 return (
                   <div
-                    key={account.id}
+                    key={balance?.id ?? account.id}
                     className={cardClassName}
                   >
                     {cardInner}
