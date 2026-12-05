@@ -22,6 +22,8 @@ import { apiClient } from "@/lib/api"
 
 type Account = { id: number | string; name: string; code: string }
 type Currency = { id: number | string; code: string; name: string }
+type Balances = { exact: { openingBalance: string; closingBalance: string; periodCredit: string; periodDebit: string } }
+type Statistics = { exact?: { totalIncoming: string; totalOutgoing: string } }
 type Row = {
   id: number | string
   createdAt: string
@@ -62,6 +64,11 @@ const number = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 })
+
+const formatAmount = (value: string | number) => {
+  const [whole, fraction = ""] = String(value).split(".")
+  return `${BigInt(whole).toLocaleString("en-US")}${fraction.replace(/0+$/, "") ? `.${fraction.replace(/0+$/, "")}` : ""}`
+}
 
 const accountLabel = (account: Account | null) =>
   account ? `${account.name}${account.code ? ` (${account.code})` : ""}` : "—"
@@ -111,6 +118,9 @@ export function TransactionsList() {
   const [selectedCurrencyId, setSelectedCurrencyId] = useState("")
   const [total, setTotal] = useState(0)
   const [totalPages, setTotalPages] = useState(1)
+  const [balances, setBalances] = useState<Balances | null>(null)
+  const [statistics, setStatistics] = useState<Statistics | null>(null)
+  const [currencyCode, setCurrencyCode] = useState("")
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -132,6 +142,8 @@ export function TransactionsList() {
     let active = true
     setLoading(true)
     setError(null)
+    setBalances(null)
+    setStatistics(null)
     apiClient.getTransactions({
       page,
       limit: 25,
@@ -149,6 +161,9 @@ export function TransactionsList() {
       setRows(response.rows || [])
       setCurrencies(response.context?.currencies || [])
       setSelectedCurrencyId(String(response.context?.selectedCurrencyId || ""))
+      setCurrencyCode(response.context?.currencyCode || "")
+      setBalances(response.balances || null)
+      setStatistics(response.statistics || null)
       setTotal(response.pagination?.totalDocs ?? response.pagination?.total ?? 0)
       setTotalPages(Math.max(1, response.pagination?.totalPages || 1))
     }).catch(() => {
@@ -166,6 +181,9 @@ export function TransactionsList() {
     setError(null)
     try {
       const exportRows: Row[] = []
+      let exportBalances: Balances | null = null
+      let exportStatistics: Statistics | null = null
+      let exportCurrencyCode = currencyCode
       let exportPage = 1
       let hasNextPage = true
 
@@ -180,6 +198,12 @@ export function TransactionsList() {
           operation: operation || undefined,
         })
         if (!response.success) throw new Error(response.message || "فشل تصدير التقرير")
+
+        if (exportPage === 1) {
+          exportBalances = response.balances || null
+          exportStatistics = response.statistics || null
+          exportCurrencyCode = response.context?.currencyCode || currencyCode
+        }
 
         exportRows.push(...(response.rows || []))
         hasNextPage = Boolean(response.pagination?.hasNextPage)
@@ -204,6 +228,23 @@ export function TransactionsList() {
         { wch: 28 }, { wch: 16 }, { wch: 14 }, { wch: 26 }, { wch: 22 }, { wch: 14 },
       ]
       const workbook = XLSX.utils.book_new()
+      if (exportBalances) {
+        const exact = (exportBalances as Balances).exact
+        const totals = (exportStatistics as Statistics | null)?.exact
+        const summary = XLSX.utils.aoa_to_sheet([
+          ["العملة", exportCurrencyCode],
+          ["من تاريخ", from || "بداية السجل"],
+          ["إلى تاريخ", to || "آخر قيد"],
+          ["رصيد افتتاحي", exact.openingBalance],
+          ["دائن الفترة", exact.periodCredit],
+          ["مدين الفترة", exact.periodDebit],
+          ["رصيد ختامي", exact.closingBalance],
+          ["إجمالي الدائن للعمليات المطابقة", totals?.totalIncoming || "0"],
+          ["إجمالي المدين للعمليات المطابقة", totals?.totalOutgoing || "0"],
+        ])
+        summary["!cols"] = [{ wch: 36 }, { wch: 24 }]
+        XLSX.utils.book_append_sheet(workbook, summary, "ملخص الأرصدة")
+      }
       XLSX.utils.book_append_sheet(workbook, worksheet, "كشف الحساب")
       XLSX.writeFile(workbook, `agent-report-${selectedCurrencyId || currencyId || "all"}.xlsx`)
     } catch (exportError) {
@@ -279,6 +320,30 @@ export function TransactionsList() {
 
       {error && <Alert variant="destructive"><AlertTitle>خطأ</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
 
+      {!loading && balances && (
+        <section className="space-y-2" aria-label="أرصدة الفترة">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <div><strong>أرصدة الفترة</strong><p className="text-xs text-muted-foreground">العمليات المكتملة · {from || "بداية السجل"} — {to || "آخر قيد"}</p></div>
+            <span dir="ltr" className="font-semibold">{currencyCode}</span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {([
+              ["رصيد افتتاحي", balances.exact.openingBalance, from ? `قبل ${from}` : "من بداية السجل", ""],
+              ["دائن الفترة", balances.exact.periodCredit, "", "text-emerald-600"],
+              ["مدين الفترة", balances.exact.periodDebit, "", "text-red-600"],
+              ["رصيد ختامي", balances.exact.closingBalance, to ? `حتى ${to}` : "حتى آخر قيد", ""],
+            ] as const).map(([label, value, boundary, color]) => (
+              <Card key={label}><CardContent className="space-y-2 p-4">
+                <p className="text-sm text-muted-foreground">{label}</p>
+                <strong dir="ltr" className={`block text-xl ${color}`}>{formatAmount(value)} {currencyCode}</strong>
+                {boundary && <small className="text-muted-foreground">{boundary}</small>}
+              </CardContent></Card>
+            ))}
+          </div>
+          {operation && <p className="text-xs text-muted-foreground">فلتر العملية يخص سجل العمليات فقط؛ الأرصدة تشمل كل العمليات المكتملة خلال الفترة.</p>}
+        </section>
+      )}
+
       <Card>
         <CardHeader className="flex-row items-center justify-between gap-4 space-y-0 p-4">
           <div>
@@ -315,7 +380,11 @@ export function TransactionsList() {
                       <TableCell className="max-w-[9rem] truncate px-2 py-2.5 font-mono whitespace-nowrap" title={row.references.map((ref) => ref.value).join(" | ")}>{row.references.map((ref) => ref.value).join(" | ") || "—"}</TableCell>
                       <TableCell className="px-2 py-2.5 whitespace-nowrap text-muted-foreground"><span dir="ltr">{new Date(row.createdAt).toLocaleString("en-GB")} · #{String(row.id)}</span></TableCell>
                     </TableRow>
-                  ))}</TableBody>
+                  ))}{statistics?.exact && <TableRow className="font-bold">
+                    <TableCell dir="ltr" className="text-red-600">{formatAmount(statistics.exact.totalOutgoing)}</TableCell>
+                    <TableCell dir="ltr" className="text-emerald-600">{formatAmount(statistics.exact.totalIncoming)}</TableCell>
+                    <TableCell colSpan={8}>إجمالي العمليات المطابقة</TableCell>
+                  </TableRow>}</TableBody>
                 </Table>
               </div>
               <div className="mt-4 flex items-center justify-between border-t pt-4">

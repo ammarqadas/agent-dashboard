@@ -986,6 +986,17 @@ List transactions for the authenticated agent.
 | `page` | `number` | `1` | Page number |
 | `limit` | `number` | `50` | Items per page |
 | `sort` | `string` | — | Sort field (e.g. `"-createdAt"` for newest first) |
+| `currencyId` | `string` | First available | Agent account currency |
+| `from` | `YYYY-MM-DD` | — | Start of period (inclusive, UTC) |
+| `to` | `YYYY-MM-DD` | — | End of period (inclusive, UTC) |
+| `operation` | `string` | — | Ledger rows and filtered totals only |
+
+The ledger response also includes `rows`, `context.selectedCurrencyId`, `context.currencyCode`,
+and `balances.exact` (`openingBalance`, `periodCredit`, `periodDebit`, `closingBalance`).
+Balance amounts are decimal strings with eight fractional digits and cover **all completed
+transactions** for the selected currency in the period, independent of pagination or
+the `operation` filter. `statistics.exact.totalIncoming` and `totalOutgoing` are the
+matching ledger totals, including the operation filter.
 
 **Response (`200 OK`):**
 
