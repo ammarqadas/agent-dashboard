@@ -42,11 +42,11 @@ const PAYOUT_UPSTREAM_TIMEOUT_MS =
   Number.isFinite(configuredPayoutTimeout) && configuredPayoutTimeout >= 1_000
     ? configuredPayoutTimeout
     : 60_000
-const configuredSendTimeout = Number(process.env.SEND_UPSTREAM_TIMEOUT_MS ?? 75_000)
+const configuredSendTimeout = Number(process.env.SEND_UPSTREAM_TIMEOUT_MS ?? 85_000)
 const SEND_UPSTREAM_TIMEOUT_MS =
   Number.isFinite(configuredSendTimeout) && configuredSendTimeout >= 1_000
     ? configuredSendTimeout
-    : 75_000
+    : 85_000
 // Identity upload validates and re-encodes both images upstream.
 const configuredIdentityUploadTimeout = Number(
   process.env.IDENTITY_UPLOAD_UPSTREAM_TIMEOUT_MS ?? 90_000
