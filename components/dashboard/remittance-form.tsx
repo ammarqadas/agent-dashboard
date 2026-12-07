@@ -23,10 +23,10 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog"
-import { CheckCircle2, ArrowRightLeft, User, Phone, Coins, Loader2, AlertTriangle, RotateCcw, FileText, Send, X, Printer } from "lucide-react"
+import { CheckCircle2, ArrowRightLeft, User, Phone, Coins, Loader2, AlertTriangle, RotateCcw, FileText, Send, Printer } from "lucide-react"
 import { toast } from "sonner"
 import { apiClient } from "@/lib/api"
-import { savePendingRemittance, loadPendingRemittance, clearPendingRemittance, hasUncertainRemittanceOutcome, remittanceSessionKey, VERIFICATION_DELAY_MS, MAX_AUTO_VERIFICATIONS } from "@/lib/pending-remittance"
+import { savePendingRemittance, loadPendingRemittance, clearPendingRemittance, hasUncertainRemittanceOutcome, remittanceSessionKey, VERIFICATION_DELAYS_MS, SEND_MAX_AUTO_VERIFICATIONS } from "@/lib/pending-remittance"
 import { formatReceiptTimestamp, pickString } from "@/lib/utils"
 import { SharePdfButton } from "@/components/receipt/share-pdf-button"
 import { BrandLogo, BrandName } from "@/components/brand-provider"
@@ -149,12 +149,16 @@ export function RemittanceForm() {
   // blindly into a duplicate operation.
   const [sendState, setSendState] = useState<SendState>("idle")
   const [sendMessage, setSendMessage] = useState("")
+  const [sendSlow, setSendSlow] = useState(false)
+  const [sendDetailsHidden, setSendDetailsHidden] = useState(false)
+  const [nextCheckAt, setNextCheckAt] = useState<number | null>(null)
   const sendInFlightRef = useRef(false)
   const sendRecoveryTimerRef = useRef<number | null>(null)
   const sendKeyRef = useRef<string | null>(null)
   const sendFingerprintRef = useRef("")
   const sendChecksRef = useRef(0)
   const sendMountedRef = useRef(true)
+  const sendRestoredRef = useRef(false)
 
   const sendUnresolved = ["submitting", "checking", "uncertain", "in_progress"].includes(sendState)
 
@@ -162,12 +166,22 @@ export function RemittanceForm() {
     const pending = loadPendingRemittance<NonNullable<typeof confirmData>>('send')
     if (pending) {
       sendKeyRef.current = pending.key
+      sendRestoredRef.current = true
       sendFingerprintRef.current = sendAttemptFingerprint(pending.snapshot)
       setConfirmData(pending.snapshot)
       setSendState('uncertain')
       setSendMessage('تم استعادة إرسال لم تُحسم نتيجته. تحقق من العملية السابقة قبل أي إرسال جديد.')
     }
   }, [])
+
+  useEffect(() => {
+    if (sendState !== 'submitting') {
+      setSendSlow(false)
+      return
+    }
+    const timer = window.setTimeout(() => setSendSlow(true), 15_000)
+    return () => window.clearTimeout(timer)
+  }, [sendState])
 
   const [senderNameError, setSenderNameError] = useState("")
   const [receiverNameError, setReceiverNameError] = useState("")
@@ -261,7 +275,8 @@ export function RemittanceForm() {
   const selectedCurrency = currencies.find(c => String(c.id) === formData.currency)
   const selectedNetwork = distWallets.find(w => w.key === formData.distWallet)
 
-  const resetSendForm = (preserveAttemptKey = false) => {
+  const resetSendForm = () => {
+    sendRestoredRef.current = false
     if (sendRecoveryTimerRef.current !== null) {
       window.clearTimeout(sendRecoveryTimerRef.current)
       sendRecoveryTimerRef.current = null
@@ -284,13 +299,15 @@ export function RemittanceForm() {
     setConfirmData(null)
     setShowDialog(false)
     clearPendingRemittance('send')
-    if (!preserveAttemptKey && sendKeyRef.current && sendFingerprintRef.current) {
+    if (sendKeyRef.current && sendFingerprintRef.current) {
       clearSendKey(sendFingerprintRef.current)
     }
     sendKeyRef.current = null
     sendFingerprintRef.current = ""
     setSendState("idle")
     setSendMessage("")
+    setNextCheckAt(null)
+    setSendDetailsHidden(false)
   }
 
   const handleReset = () => {
@@ -299,15 +316,6 @@ export function RemittanceForm() {
       return
     }
     resetSendForm()
-  }
-
-  const clearVerificationUi = () => {
-    if (sendInFlightRef.current) return
-    sendChecksRef.current = MAX_AUTO_VERIFICATIONS
-    // Clear display/timers only. Retain the fingerprint's original attempt key:
-    // re-entering the same operation cannot silently create a duplicate send.
-    resetSendForm(true)
-    toast.info('تم مسح متابعة التحقق فقط. العملية السابقة لم تُلغَ لدى الشبكة.')
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -414,18 +422,19 @@ export function RemittanceForm() {
 
   const submitSend = async (confirmDataToSend: typeof confirmData, recoveryCheck = false, automaticCheck = false) => {
     if (!confirmDataToSend || sendInFlightRef.current) return false
+    sendRestoredRef.current = false
     if (recoveryCheck && sendRecoveryTimerRef.current !== null) {
       window.clearTimeout(sendRecoveryTimerRef.current)
       sendRecoveryTimerRef.current = null
     }
-    // A manual check cancels the remaining automatic cycle and runs only once.
-    if (recoveryCheck && !automaticCheck) sendChecksRef.current = MAX_AUTO_VERIFICATIONS
+    setNextCheckAt(null)
 
     sendInFlightRef.current = true
     setSuccess(null)
     setSuccessDismissed(false)
     setIsLoading(true)
     setSendState(recoveryCheck ? "checking" : "submitting")
+    if (!recoveryCheck) setSendDetailsHidden(false)
     setSendMessage(recoveryCheck ? "جاري التحقق من نتيجة عملية الإرسال السابقة..." : "جاري إرسال الحوالة...")
 
     // One idempotency key per send attempt — reused across timeout retries so
@@ -479,6 +488,7 @@ export function RemittanceForm() {
         sendFingerprintRef.current = ""
         setSendState("idle")
         setSendMessage("")
+        setNextCheckAt(null)
         setSuccess({
           ...resData,
           amount:
@@ -521,17 +531,19 @@ export function RemittanceForm() {
       }
 
       if (response.code === "PAYMENT_IN_PROGRESS") {
-        scheduleRecovery = true
-        setSendState("in_progress")
-        setSendMessage(response.phase === 'preparing'
-          ? 'طلب الإرسال الأصلي لا يزال قيد التجهيز. نواصل التحقق تلقائياً؛ لا تُعد الإرسال.'
-          : "عملية الإرسال قيد المعالجة. لا تبدأ عملية جديدة؛ تحقق من نتيجة العملية بعد قليل.")
-        toast.warning("الإرسال قيد المعالجة — لا تُعد المحاولة الآن، تحقق من المبلغ المخصوم بعد قليل")
+        if (response.manualReview) sendChecksRef.current = SEND_MAX_AUTO_VERIFICATIONS
+        scheduleRecovery = !response.manualReview
+        setSendState(response.manualReview ? "uncertain" : "in_progress")
+        setSendMessage(response.manualReview ? 'العملية تحتاج مراجعة الدعم لتأكيد نتيجتها. لا تُعد الإرسال.'
+          : response.phase === 'preparing'
+            ? 'طلب الإرسال الأصلي لا يزال قيد التجهيز. لا تُعد الإرسال؛ تحقق من نتيجته.'
+            : "عملية الإرسال قيد المعالجة. لا تبدأ عملية جديدة؛ تحقق من نتيجة العملية بعد قليل.")
+        if (!recoveryCheck) toast.warning("الإرسال قيد المعالجة — لا تُعد المحاولة الآن، تحقق من نتيجته بعد قليل")
         return false
       }
       if (response.code === "IDEMPOTENCY_KEY_REUSED") {
         clearPendingRemittance('send')
-        sendChecksRef.current = MAX_AUTO_VERIFICATIONS
+        sendChecksRef.current = SEND_MAX_AUTO_VERIFICATIONS
         setSendState("failed")
         setSendMessage("المفتاح مرتبط بعملية سابقة. راجع العملية السابقة قبل أي إرسال جديد.")
         return false
@@ -547,19 +559,19 @@ export function RemittanceForm() {
         return false
       }
       if (recoveryCheck || hasUncertainRemittanceOutcome(response)) {
-        if (response.manualReview) sendChecksRef.current = MAX_AUTO_VERIFICATIONS
+        if (response.manualReview) sendChecksRef.current = SEND_MAX_AUTO_VERIFICATIONS
         setSendState("uncertain")
         setSendMessage(response.providerSucceeded
           ? 'تم الإرسال لدى الشبكة، وجارٍ إكمال تسجيل العملية محاسبياً. لا تُعد الإرسال.'
           : response.manualReview ? 'العملية تحتاج مراجعة الدعم لتأكيد نتيجتها. لا تُعد الإرسال.'
-          : response.code === 'PROVIDER_DUPLICATE_PENDING' ? 'توجد عملية سابقة لدى الشبكة. نتحقق من العملية الأصلية؛ لا تُعد الإرسال.'
-          : response.code === 'PROVIDER_DEADLOCK_PENDING' ? 'حدث تعارض مؤقت لدى الشبكة. نتحقق من نتيجة الطلب الأصلي؛ لا تُعد الإرسال.'
+          : response.code === 'PROVIDER_DUPLICATE_PENDING' ? 'توجد عملية سابقة لدى الشبكة. تحقق من العملية الأصلية؛ لا تُعد الإرسال.'
+          : response.code === 'PROVIDER_DEADLOCK_PENDING' ? 'حدث تعارض مؤقت لدى الشبكة. تحقق من نتيجة الطلب الأصلي؛ لا تُعد الإرسال.'
           : response.code === 'VERIFICATION_CONTEXT_MISSING'
             ? 'مرجع طلب الإرسال السابق غير متوفر. العملية معلقة وتحتاج مراجعة الدعم.'
-            : "نتيجة الإرسال لم تُحسم بعد. سيتم التحقق من العملية الأصلية؛ لا تُعد الإرسال.")
+          : "نتيجة الإرسال لم تُحسم بعد. تحقق من العملية الأصلية؛ لا تُعد الإرسال.")
         setShowDialog(false)
         scheduleRecovery = !response.manualReview && response.code !== 'VERIFICATION_CONTEXT_MISSING' && response.httpStatus !== 401 && response.httpStatus !== 403
-        toast.warning("انتهت مهلة الاستجابة. لا تُعد الإرسال؛ جارٍ التحقق من النتيجة بنفس مفتاح العملية.")
+        if (!recoveryCheck) toast.warning("انتهت مهلة الاستجابة. لا تُعد الإرسال؛ جارٍ التحقق من نفس العملية.")
         return false
       }
 
@@ -571,18 +583,20 @@ export function RemittanceForm() {
     } catch (err: any) {
       setSendState("uncertain")
       scheduleRecovery = true
-      setSendMessage("تعذر استلام نتيجة الإرسال. جارٍ التحقق؛ لا تُعد الإرسال.")
-      toast.error(err.message || "حدث خطأ أثناء إرسال الحوالة")
+      setSendMessage("تعذر استلام نتيجة الإرسال. تحقق من نفس العملية؛ لا تُعد الإرسال.")
+      if (!recoveryCheck) toast.warning("تعذر استلام نتيجة الإرسال. تحقق من نفس العملية قبل بدء إرسال جديد.")
       return false
     } finally {
       sendInFlightRef.current = false
       setIsLoading(false)
       if (recoveryCheck && automaticCheck) sendChecksRef.current++
-      if (scheduleRecovery && (!recoveryCheck || automaticCheck) && sendMountedRef.current && sendChecksRef.current < MAX_AUTO_VERIFICATIONS) {
+      if (scheduleRecovery && sendMountedRef.current && sendChecksRef.current < SEND_MAX_AUTO_VERIFICATIONS) {
+        const delay = VERIFICATION_DELAYS_MS[sendChecksRef.current]
+        setNextCheckAt(Date.now() + delay)
         sendRecoveryTimerRef.current = window.setTimeout(() => {
           sendRecoveryTimerRef.current = null
           void submitSend(confirmDataToSend, true, true)
-        }, VERIFICATION_DELAY_MS)
+        }, delay)
       }
     }
   }
@@ -594,11 +608,14 @@ export function RemittanceForm() {
   }
 
   useEffect(() => {
-    if (sendState !== 'uncertain' || !confirmData || sendInFlightRef.current || sendRecoveryTimerRef.current !== null || sendChecksRef.current !== 0) return
+    if (!sendRestoredRef.current || sendState !== 'uncertain' || !confirmData || sendInFlightRef.current || sendRecoveryTimerRef.current !== null) return
+    sendRestoredRef.current = false
+    const delay = VERIFICATION_DELAYS_MS[0]
+    setNextCheckAt(Date.now() + delay)
     sendRecoveryTimerRef.current = window.setTimeout(() => {
       sendRecoveryTimerRef.current = null
       void submitSend(confirmData, true, true)
-    }, VERIFICATION_DELAY_MS)
+    }, delay)
   }, [sendState, confirmData])
 
   return (
@@ -608,31 +625,41 @@ export function RemittanceForm() {
           variant={sendState === "failed" ? "destructive" : "default"}
           className={`mb-4 ${sendUnresolved ? "border-amber-400 bg-amber-50 text-amber-900" : ""}`}
         >
-          {sendState === "checking" ? (
+          {sendState === "checking" || sendState === "submitting" ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
             <AlertTriangle className="h-4 w-4" />
           )}
-          <AlertTitle>
+          <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
+            <span>
             {sendState === "checking"
               ? "جاري التحقق من نتيجة الإرسال"
               : sendState === "in_progress"
                 ? "الإرسال قيد المعالجة"
                 : sendState === "uncertain"
-                  ? "نتيجة الإرسال غير مؤكدة"
+                  ? "لم تُحسم نتيجة الإرسال بعد"
                   : sendState === "submitting"
                     ? "جاري إرسال الحوالة"
                     : "تعذر إتمام الإرسال"}
+            </span>
+            {sendUnresolved && <Button type="button" size="sm" variant="ghost" onClick={() => setSendDetailsHidden(value => !value)}>
+              {sendDetailsHidden ? "إظهار التفاصيل" : "إخفاء التفاصيل"}
+            </Button>}
           </AlertTitle>
-          <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {!sendDetailsHidden && <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1" aria-live="polite">
               <p>{sendMessage}</p>
+              {sendSlow && sendState === "submitting" && <p className="text-sm">استجابة الشبكة تستغرق وقتاً أطول من المعتاد. لا تُعد الإرسال؛ يمكنك العودة للتحقق لاحقاً.</p>}
               {sendUnresolved && confirmData && <p className="text-sm font-semibold">
-                {confirmData.amount.toLocaleString()} {confirmData.currencyCode} — {confirmData.receiverName}
+                {confirmData.amount.toLocaleString()} {confirmData.currencyCode} — {confirmData.receiverName} — {distWallets.find((w: any) => w.key === confirmData.distWallet)?.name || confirmData.distWallet}
               </p>}
-              {sendUnresolved && sendChecksRef.current >= MAX_AUTO_VERIFICATIONS && <p className="text-sm">
-                انتهت فترة التحقق التلقائي. استخدم «التحقق من نتيجة الإرسال» لمتابعة العملية الحالية.
+              {sendUnresolved && nextCheckAt !== null && <p className="text-sm">
+                التحقق التلقائي التالي عند {new Date(nextCheckAt).toLocaleTimeString("ar-YE-u-nu-latn", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}.
               </p>}
+              {sendUnresolved && !isLoading && nextCheckAt === null && sendChecksRef.current >= SEND_MAX_AUTO_VERIFICATIONS && <p className="text-sm">
+                انتهت محاولات التحقق التلقائي. استخدم «تحقق الآن» لمتابعة نفس العملية، أو زوّد الدعم بمرجعها.
+              </p>}
+              {sendUnresolved && sendKeyRef.current && <p className="break-all text-xs" dir="ltr">Reference: {sendKeyRef.current}</p>}
             </div>
             {sendUnresolved && sendKeyRef.current && (
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -645,22 +672,24 @@ export function RemittanceForm() {
                 className="shrink-0 bg-background"
               >
                 {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
-                التحقق من نتيجة الإرسال
+                تحقق الآن
               </Button>
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={isLoading || sendState === 'checking' || sendState === 'submitting'}
-                onClick={clearVerificationUi}
+                onClick={() => {
+                  void navigator.clipboard.writeText(sendKeyRef.current || "")
+                    .then(() => toast.success("تم نسخ مرجع العملية"))
+                    .catch(() => toast.error("تعذر نسخ المرجع؛ يمكنك نسخه من التفاصيل"))
+                }}
                 className="bg-background"
               >
-                <X className="h-4 w-4" />
-                الغاء العملية
+                نسخ المرجع
               </Button>
               </div>
             )}
-          </AlertDescription>
+          </AlertDescription>}
         </Alert>
       )}
 

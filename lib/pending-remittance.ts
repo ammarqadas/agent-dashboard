@@ -1,4 +1,6 @@
 type Operation = 'send' | 'pay'
+export const VERIFICATION_DELAYS_MS = [0, 5_000, 10_000, 20_000] as const
+export const SEND_MAX_AUTO_VERIFICATIONS = VERIFICATION_DELAYS_MS.length
 export const VERIFICATION_DELAY_MS = 10_000
 export const MAX_AUTO_VERIFICATIONS = 2
 export type PendingRemittance<T> = { key: string; snapshot: T; startedAt: number }

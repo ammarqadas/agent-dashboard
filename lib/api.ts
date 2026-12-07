@@ -7,9 +7,9 @@ import type { LinkedIdentity } from './identity'
 
 const API_BASE_URL = '/api/proxy'
 const REQUEST_TIMEOUT_MS = 30_000
-// Browser-side timeout for the execute-generic send/pay request. Env-adjustable
-// (NEXT_PUBLIC_*) so the CLIENT_TIMEOUT path can be exercised in dev testing.
-const EXECUTE_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_SEND_TIMEOUT_MS ?? 80_000)
+// Send allows the proxy to finish its longer upstream wait before the browser times out.
+const SEND_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_SEND_TIMEOUT_MS ?? 90_000)
+const EXECUTE_TIMEOUT_MS = 80_000
 // Identity upload validates and re-encodes two images upstream; give it
 // more headroom than the default request window.
 const IDENTITY_UPLOAD_TIMEOUT_MS = 95_000
@@ -524,7 +524,7 @@ class ApiClient {
       method: 'POST',
       headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify({ networkKey, configType: 'send', ...payload }),
-      timeoutMs: EXECUTE_TIMEOUT_MS,
+      timeoutMs: SEND_TIMEOUT_MS,
     })
   }
 
