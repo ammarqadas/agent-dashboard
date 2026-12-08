@@ -39,6 +39,7 @@ import {
   FilePlus2,
   PenLine,
   ShieldCheck,
+  Wallet,
 } from "lucide-react"
 import { toast } from "sonner"
 import { apiClient } from "@/lib/api"
@@ -1171,21 +1172,15 @@ function PaySuccessReceipt({
               <h2 className="text-lg font-bold">تم الدفع بنجاح</h2>
               <Badge variant="secondary" className="text-xs bg-emerald-100 text-emerald-700">مكتمل</Badge>
             </div>
-            <p className="text-sm text-muted-foreground">يمكنك طباعة الإيصال أو بدء بحث جديد</p>
+            <p className="text-sm text-muted-foreground">يمكنك إنشاء محفظة للمستلم أو حفظ الإيصال</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {Number.isSafeInteger(payResult.txId) && payResult.txId > 0 && (
-            <Button asChild variant="outline" className="h-10"><Link href={`/dashboard/wallet-create?payout=${payResult.txId}`}>إنشاء محفظة للمستلم</Link></Button>
-          )}
           <Button variant="outline" onClick={onReset} className="h-10">
             <RotateCcw className="h-4 w-4" />
             بحث جديد
           </Button>
-          <Button
-            onClick={() => window.print()}
-            className="h-10 font-semibold bg-gradient-to-r from-primary to-emerald-600 hover:to-emerald-700"
-          >
+          <Button variant="outline" onClick={() => window.print()} className="h-10">
             <Printer className="h-4 w-4" />
             طباعة الإيصال
           </Button>
@@ -1195,6 +1190,32 @@ function PaySuccessReceipt({
           />
         </div>
       </div>
+
+      {Number.isSafeInteger(payResult.txId) && payResult.txId > 0 && (
+        <section className="print:hidden rounded-xl border-2 border-teal-400/60 bg-gradient-to-l from-teal-50 via-emerald-50 to-white p-4 shadow-sm sm:p-5" aria-label="إنشاء محفظة للمستلم">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-sm">
+                <Wallet className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-teal-700">الخطوة التالية · اختيارية</p>
+                <h3 className="mt-0.5 text-lg font-extrabold text-teal-950">إنشاء محفظة للمستلم</h3>
+                <p className="mt-1 text-sm text-teal-900/80">
+                  {searchResult?.receiverName ? `${searchResult.receiverName} · ` : ""}
+                  تحقق من جوال العميل ثم أكمل العنوان وتاريخ الميلاد والجنس. لا حاجة لإعادة إدخال بيانات الهوية.
+                </p>
+              </div>
+            </div>
+            <Button asChild className="h-11 w-full shrink-0 bg-teal-700 px-6 text-sm font-bold text-white shadow-sm hover:bg-teal-800 sm:w-auto">
+              <Link href={`/dashboard/wallet-create?payout=${payResult.txId}`}>
+                <Wallet className="ml-2 h-4 w-4" aria-hidden="true" />
+                إنشاء محفظة للمستلم
+              </Link>
+            </Button>
+          </div>
+        </section>
+      )}
 
       {/* Printable slip — A5 remittance document */}
       <div className="print-area max-w-2xl mx-auto">
