@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Input } from "@/components/ui/input"
@@ -1173,7 +1174,10 @@ function PaySuccessReceipt({
             <p className="text-sm text-muted-foreground">يمكنك طباعة الإيصال أو بدء بحث جديد</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {Number.isSafeInteger(payResult.txId) && payResult.txId > 0 && (
+            <Button asChild variant="outline" className="h-10"><Link href={`/dashboard/wallet-create?payout=${payResult.txId}`}>إنشاء محفظة للمستلم</Link></Button>
+          )}
           <Button variant="outline" onClick={onReset} className="h-10">
             <RotateCcw className="h-4 w-4" />
             بحث جديد

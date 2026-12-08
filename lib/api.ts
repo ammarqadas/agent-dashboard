@@ -315,6 +315,10 @@ class ApiClient {
     const d = Math.min(5, Math.max(0, Math.floor(Number(depth) || 0)))
     return this.request(`/agent/wallets/${encodeId(id)}?depth=${d}`, { signal })
   }
+
+  async startPayoutWalletRegistration(transactionId: number) {
+    return this.request(`/agent/remittance/${encodeId(transactionId)}/wallet-registration`, { method: 'POST', body: '{}' })
+  }
   async getWalletRegistration(id: string) {
     return this.request(`/agent/wallet-registrations/${encodeId(id)}`)
   }
