@@ -17,6 +17,8 @@ export function PayoutWalletRegistration({ transactionId }: { transactionId: str
   const [address, setAddress] = useState("")
   const [dateOfBirth, setDateOfBirth] = useState("")
   const [gender, setGender] = useState("")
+  const [issueDate, setIssueDate] = useState("")
+  const [issuePlace, setIssuePlace] = useState("")
   const inFlight = useRef(false)
 
   const apply = (value: AgentWalletRegistration) => {
@@ -25,6 +27,8 @@ export function PayoutWalletRegistration({ transactionId }: { transactionId: str
     setAddress(value.personalData?.address || "")
     setDateOfBirth(value.personalData?.dateOfBirth?.slice(0, 10) || "")
     setGender(value.personalData?.gender || "")
+    setIssueDate(value.document?.issueDate?.slice(0,10) || "")
+    setIssuePlace(value.document?.issuePlace || "")
     setError("")
   }
 
@@ -62,9 +66,17 @@ export function PayoutWalletRegistration({ transactionId }: { transactionId: str
           address: address.trim(), dateOfBirth, gender,
         })
         if (!saved.success) throw new Error(saved.message || "تعذر حفظ البيانات")
-        if (!saved.registration?.canComplete) {
+        if (!saved.registration?.canComplete && !registration.documentIssues?.some(issue => issue === 'issueDate' || issue === 'issuePlace')) {
           throw new Error("بيانات الهوية المحفوظة تحتاج مراجعة قبل إنشاء المحفظة")
         }
+      }
+      if (registration.documentIssues?.some(issue => issue === 'issueDate' || issue === 'issuePlace')) {
+        const metadata = await apiClient.saveRegistrationIdentity(registration.id, {
+          ...(registration.documentIssues.includes('issueDate') ? { idIssueDate: issueDate } : {}),
+          ...(registration.documentIssues.includes('issuePlace') ? { idIssuePlace: issuePlace.trim() } : {}),
+        }, {})
+        if (!metadata.success) throw new Error(metadata.message || 'تعذر استكمال بيانات الوثيقة')
+        if (!metadata.registration?.canComplete) throw new Error('بيانات الهوية تحتاج مراجعة قبل إنشاء المحفظة')
       }
       const result = await apiClient.completeWalletRegistration(registration.id)
       if (!result.success || !result.wallet) throw new Error(result.message || "تعذر إنشاء المحفظة")
@@ -91,7 +103,7 @@ export function PayoutWalletRegistration({ transactionId }: { transactionId: str
       {registration && !registration.mobileVerified && <AgentRegistrationOtp registrationId={registration.id}
         mobileMasked={registration.mobileMasked} resendAfter={registration.resendAfter} onVerified={apply} />}
       {registration?.mobileVerified && <form onSubmit={complete} className="space-y-4">
-        <p className="text-sm text-muted-foreground">تم تأكيد جوال المستلم. أكمل البيانات الثلاثة لإنشاء المحفظة.</p>
+        <p className="text-sm text-muted-foreground">تم تأكيد جوال المستلم. أكمل البيانات الناقصة لإنشاء المحفظة.</p>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2 sm:col-span-2"><Label htmlFor="payout-wallet-address">العنوان</Label>
             <Input id="payout-wallet-address" value={address} maxLength={500} required disabled={busy} onChange={event => setAddress(event.target.value)} /></div>
@@ -102,6 +114,18 @@ export function PayoutWalletRegistration({ transactionId }: { transactionId: str
               <option value="">اختر الجنس</option><option value="male">ذكر</option><option value="female">أنثى</option>
             </select></div>
         </div>
+        {registration.documentIssues?.some(issue => issue === 'issueDate' || issue === 'issuePlace') && (
+          <fieldset className="space-y-3 rounded-lg border p-4">
+            <legend className="px-1 text-sm font-semibold">استكمال بيانات الوثيقة المحفوظة</legend>
+            <p className="text-xs text-muted-foreground">صور الهوية محفوظة؛ لا حاجة لإعادة رفعها.</p>
+            {registration.documentIssues.includes('issueDate') && <div className="space-y-2"><Label htmlFor="payout-document-issue">تاريخ إصدار الهوية</Label>
+              <Input id="payout-document-issue" type="date" value={issueDate} required disabled={busy}
+                max={new Date().toISOString().slice(0,10)} onChange={event => setIssueDate(event.target.value)} /></div>}
+            {registration.documentIssues.includes('issuePlace') && <div className="space-y-2"><Label htmlFor="payout-document-place">جهة إصدار الهوية</Label>
+              <Input id="payout-document-place" value={issuePlace} minLength={2} maxLength={200} required disabled={busy}
+                onChange={event => setIssuePlace(event.target.value)} /></div>}
+          </fieldset>
+        )}
         <Button type="submit" disabled={busy}>{busy ? "جاري إنشاء المحفظة..." : "إنشاء المحفظة"}</Button>
       </form>}
     </CardContent></Card>
