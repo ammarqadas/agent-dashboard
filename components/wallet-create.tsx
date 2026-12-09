@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { apiClient, type AgentWalletRegistration } from '@/lib/api'
-import { AgentRegistrationOtp } from '@/components/agent-registration-otp'
+import { AgentRegistrationOtp, type OtpDelivery } from '@/components/agent-registration-otp'
 import { WalletIdentity } from '@/components/wallet-identity'
 import type { LinkedIdentity } from '@/components/identity'
 
@@ -52,6 +52,7 @@ export function WalletCreate() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [resumeId, setResumeId] = useState('')
+  const [otpDelivery, setOtpDelivery] = useState<OtpDelivery>()
   const [start, setStart] = useState({ name: '', mobile: '', documentType: 'national' as 'national'|'passport', documentNumber: '', address: '' })
   const requestKey = useRef({ fingerprint: '', key: '' })
   const inFlight = useRef(false)
@@ -109,6 +110,7 @@ export function WalletCreate() {
     sessionStorage.removeItem(cacheKey); setRegistration(null); setCreated(undefined); setStage('start'); setResumeId(''); setError('')
     setStart({ name: '', mobile: '', documentType: 'national', documentNumber: '', address: '' })
     requestKey.current = { fingerprint: '', key: '' }
+    setOtpDelivery(undefined)
   }
 
   const field = (id: string, label: string, value: string, onChange: (value: string) => void, type = 'text', required = true) => <div className="space-y-2" key={id}>
@@ -123,8 +125,8 @@ export function WalletCreate() {
       <p className="text-sm text-muted-foreground">يؤكد العميل بياناته ويعيّن كلمة مروره بنفسه من التطبيق.</p>
     </CardContent></Card>
 
-  return <Card><CardHeader><CardTitle>تسجيل محفظة عميل</CardTitle><CardDescription>بيانات العميل ← التحقق من الجوال ← البيانات والهوية ← إنشاء المحفظة</CardDescription></CardHeader>
-    <CardContent className="space-y-5">
+  return <Card className="mx-auto max-w-3xl"><CardHeader className="space-y-1 p-4"><CardTitle className="text-lg">تسجيل محفظة عميل</CardTitle><CardDescription>بيانات العميل ← تأكيد الجوال ← استكمال التسجيل</CardDescription></CardHeader>
+    <CardContent className="space-y-3 p-4 pt-0">
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {resumeId && <Button variant="outline" disabled={busy} onClick={() => void run(() => apiClient.getWalletRegistration(resumeId))}>تحديث حالة التسجيل</Button>}
       {registration && <p className="text-sm text-muted-foreground">{registration.name} · <span dir="ltr">{registration.mobileMasked}</span> · {registration.documentType === 'passport' ? 'جواز سفر' : 'هوية وطنية'} <span dir="ltr">{registration.documentNumberMasked}</span></p>}
@@ -133,7 +135,15 @@ export function WalletCreate() {
         const payload = { ...start, name: start.name.trim(), mobile: start.mobile.trim(), documentNumber: start.documentNumber.trim(), address: start.address.trim() }
         const fingerprint = JSON.stringify(payload)
         if (requestKey.current.fingerprint !== fingerprint) requestKey.current = { fingerprint, key: crypto.randomUUID() }
-        void run(() => apiClient.createWallet(payload, requestKey.current.key))
+        void run(async () => {
+          const started = await apiClient.createWallet(payload, requestKey.current.key)
+          const registration = started.registration as AgentWalletRegistration | undefined
+          if (!started.success || !registration || registration.mobileVerified || registration.resendAfter > 0) return started
+          const delivery = await apiClient.walletRegistrationOtp(registration.id, 'send')
+          if (mounted.current) setOtpDelivery(delivery)
+          // Keep the draft visible if delivery fails, with a clear retry action.
+          return { ...started, registration: delivery.registration || registration }
+        })
       }}>
         <fieldset disabled={busy} className="grid gap-4 md:grid-cols-2">
           {field('create-name', 'اسم العميل الكامل', start.name, value => setStart(old => ({ ...old, name: value })))}
@@ -141,9 +151,9 @@ export function WalletCreate() {
           <div className="space-y-2"><Label htmlFor="create-type">نوع الوثيقة</Label><select id="create-type" className={selectClass} value={start.documentType} onChange={event => setStart(old => ({ ...old, documentType: event.target.value as 'national' | 'passport' }))}><option value="national">هوية وطنية</option><option value="passport">جواز سفر</option></select></div>
           {field('create-number', 'رقم الوثيقة', start.documentNumber, value => setStart(old => ({ ...old, documentNumber: value })))}
           {field('create-address', 'العنوان — اختياري', start.address, value => setStart(old => ({ ...old, address: value })), 'text', false)}
-        </fieldset><Button disabled={busy} type="submit">{busy ? 'جاري الحفظ...' : 'حفظ المسودة والتحقق من الجوال'}</Button>
+        </fieldset><Button disabled={busy} type="submit">{busy ? 'جاري الحفظ وإرسال الرمز...' : 'حفظ وإرسال رمز التحقق'}</Button>
       </form>}
-      {registration && stage === 'verify_mobile' && <AgentRegistrationOtp key={registration.id} registrationId={registration.id} mobileMasked={registration.mobileMasked} resendAfter={registration.resendAfter} onVerified={value => { sequence.current++; apply(value) }} />}
+      {registration && stage === 'verify_mobile' && <AgentRegistrationOtp key={registration.id} registrationId={registration.id} mobileMasked={registration.mobileMasked} resendAfter={registration.resendAfter} initialDelivery={otpDelivery} onVerified={value => { sequence.current++; apply(value) }} />}
       {registration && stage === 'identity' && <WalletIdentity
         key={registration.id}
         wallet={registrationWallet(registration)}
