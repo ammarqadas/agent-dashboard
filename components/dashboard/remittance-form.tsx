@@ -149,10 +149,12 @@ export function RemittanceForm() {
   // blindly into a duplicate operation.
   const [sendState, setSendState] = useState<SendState>("idle")
   const [sendMessage, setSendMessage] = useState("")
+  const [sendTimedOut, setSendTimedOut] = useState(false)
   const [sendSlow, setSendSlow] = useState(false)
   const [sendDetailsHidden, setSendDetailsHidden] = useState(false)
   const [nextCheckAt, setNextCheckAt] = useState<number | null>(null)
   const sendInFlightRef = useRef(false)
+  const sendStatusRef = useRef<HTMLDivElement>(null)
   const sendRecoveryTimerRef = useRef<number | null>(null)
   const sendKeyRef = useRef<string | null>(null)
   const sendFingerprintRef = useRef("")
@@ -182,6 +184,16 @@ export function RemittanceForm() {
     const timer = window.setTimeout(() => setSendSlow(true), 15_000)
     return () => window.clearTimeout(timer)
   }, [sendState])
+
+  useEffect(() => {
+    if (sendState !== 'submitting' || showDialog) return
+    // Let Radix finish closing before moving focus out of the confirmation dialog.
+    const timer = window.setTimeout(() => {
+      sendStatusRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      sendStatusRef.current?.focus({ preventScroll: true })
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [sendState, showDialog])
 
   const [senderNameError, setSenderNameError] = useState("")
   const [receiverNameError, setReceiverNameError] = useState("")
@@ -306,6 +318,7 @@ export function RemittanceForm() {
     sendFingerprintRef.current = ""
     setSendState("idle")
     setSendMessage("")
+    setSendTimedOut(false)
     setNextCheckAt(null)
     setSendDetailsHidden(false)
   }
@@ -434,6 +447,7 @@ export function RemittanceForm() {
     setSuccessDismissed(false)
     setIsLoading(true)
     setSendState(recoveryCheck ? "checking" : "submitting")
+    if (!recoveryCheck) setSendTimedOut(false)
     if (!recoveryCheck) setSendDetailsHidden(false)
     setSendMessage(recoveryCheck ? "جاري التحقق من نتيجة عملية الإرسال السابقة..." : "جاري إرسال الحوالة...")
 
@@ -488,6 +502,7 @@ export function RemittanceForm() {
         sendFingerprintRef.current = ""
         setSendState("idle")
         setSendMessage("")
+        setSendTimedOut(false)
         setNextCheckAt(null)
         setSuccess({
           ...resData,
@@ -531,6 +546,7 @@ export function RemittanceForm() {
       }
 
       if (response.code === "PAYMENT_IN_PROGRESS") {
+        setSendTimedOut(false)
         if (response.manualReview) sendChecksRef.current = SEND_MAX_AUTO_VERIFICATIONS
         scheduleRecovery = !response.manualReview
         setSendState(response.manualReview ? "uncertain" : "in_progress")
@@ -559,6 +575,8 @@ export function RemittanceForm() {
         return false
       }
       if (recoveryCheck || hasUncertainRemittanceOutcome(response)) {
+        const timedOut = !recoveryCheck && (response.code === 'UPSTREAM_TIMEOUT' || response.code === 'CLIENT_TIMEOUT')
+        setSendTimedOut(timedOut)
         if (response.manualReview) sendChecksRef.current = SEND_MAX_AUTO_VERIFICATIONS
         setSendState("uncertain")
         setSendMessage(response.providerSucceeded
@@ -568,10 +586,13 @@ export function RemittanceForm() {
           : response.code === 'PROVIDER_DEADLOCK_PENDING' ? 'حدث تعارض مؤقت لدى الشبكة. تحقق من نتيجة الطلب الأصلي؛ لا تُعد الإرسال.'
           : response.code === 'VERIFICATION_CONTEXT_MISSING'
             ? 'مرجع طلب الإرسال السابق غير متوفر. العملية معلقة وتحتاج مراجعة الدعم.'
+          : timedOut ? 'انتهت مهلة انتظار نتيجة الإرسال. قد تكون العملية مستمرة؛ نتحقق من الطلب الأصلي. لا تُعد الإرسال.'
           : "نتيجة الإرسال لم تُحسم بعد. تحقق من العملية الأصلية؛ لا تُعد الإرسال.")
         setShowDialog(false)
         scheduleRecovery = !response.manualReview && response.code !== 'VERIFICATION_CONTEXT_MISSING' && response.httpStatus !== 401 && response.httpStatus !== 403
-        if (!recoveryCheck) toast.warning("انتهت مهلة الاستجابة. لا تُعد الإرسال؛ جارٍ التحقق من نفس العملية.")
+        if (!recoveryCheck) toast.warning(timedOut
+          ? "انتهت مهلة انتظار النتيجة؛ جارٍ التحقق من نفس العملية دون إعادة الإرسال."
+          : "نتيجة الإرسال لم تُحسم بعد؛ جارٍ التحقق من نفس العملية دون إعادة الإرسال.")
         return false
       }
 
@@ -581,6 +602,7 @@ export function RemittanceForm() {
       toast.error(response.message || "فشل في إرسال الحوالة")
       return false
     } catch (err: any) {
+      setSendTimedOut(false)
       setSendState("uncertain")
       scheduleRecovery = true
       setSendMessage("تعذر استلام نتيجة الإرسال. تحقق من نفس العملية؛ لا تُعد الإرسال.")
@@ -604,6 +626,7 @@ export function RemittanceForm() {
   const handleConfirmSend = async () => {
     if (sendUnresolved) return
     if (!confirmData || sendInFlightRef.current) return
+    setShowDialog(false)
     await submitSend(confirmData, false)
   }
 
@@ -622,6 +645,8 @@ export function RemittanceForm() {
     <>
       {sendState !== "idle" && (
         <Alert
+          ref={sendStatusRef}
+          tabIndex={-1}
           variant={sendState === "failed" ? "destructive" : "default"}
           className={`mb-4 ${sendUnresolved ? "border-amber-400 bg-amber-50 text-amber-900" : ""}`}
         >
@@ -637,7 +662,7 @@ export function RemittanceForm() {
               : sendState === "in_progress"
                 ? "الإرسال قيد المعالجة"
                 : sendState === "uncertain"
-                  ? "لم تُحسم نتيجة الإرسال بعد"
+                  ? sendTimedOut ? "انتهت مهلة انتظار الإرسال" : "لم تُحسم نتيجة الإرسال بعد"
                   : sendState === "submitting"
                     ? "جاري إرسال الحوالة"
                     : "تعذر إتمام الإرسال"}

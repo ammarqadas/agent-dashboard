@@ -103,6 +103,8 @@ type SearchResult = {
   boundDocType?: "national" | "passport"
   candidates: IdentityCandidate[]
   identity?: IdentityPreview
+  wallet?: { status: 'none' | 'existing' | 'eligible' | 'unknown'; walletId?: number; maskedMobile?: string }
+  pendingPayoutMethod?: 'cash' | 'wallet'
 }
 
 type PayResult = {
@@ -112,6 +114,9 @@ type PayResult = {
   commission: number
   totalAmount: number
   status: string
+  payoutMethod: 'cash' | 'wallet'
+  recipientWalletId?: number
+  recipientWalletStatus?: string
 }
 
 type IdentityAuthorization = {
@@ -999,6 +1004,8 @@ function PayConfirmDialog({
   backPreview,
   isPaying,
   onConfirm,
+  payoutMethod,
+  onPayoutMethodChange,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -1012,6 +1019,8 @@ function PayConfirmDialog({
   backPreview: string | null
   isPaying: boolean
   onConfirm: () => void
+  payoutMethod: 'cash' | 'wallet'
+  onPayoutMethodChange: (value: 'cash' | 'wallet') => void
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1019,7 +1028,7 @@ function PayConfirmDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CheckCircle2 className="h-5 w-5 text-primary" />
-            تأكيد الدفع
+            {payoutMethod === 'wallet' ? 'تأكيد الإيداع في المحفظة' : 'تأكيد الصرف النقدي'}
           </DialogTitle>
           <DialogDescription>
             راجع بيانات الحوالة وهوية المستلم قبل الدفع
@@ -1107,6 +1116,13 @@ function PayConfirmDialog({
           </div>
         )}
 
+        {searchResult && <fieldset className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
+          <legend className="px-1 font-bold">طريقة تسليم الحوالة</legend>
+          <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="payoutMethod" checked={payoutMethod === 'cash'} disabled={isPaying} onChange={() => onPayoutMethodChange('cash')} />صرف نقدي عبر الوكيل</label>
+          {searchResult.wallet?.status === 'eligible' && <label className="flex cursor-pointer items-center gap-2"><input type="radio" name="payoutMethod" checked={payoutMethod === 'wallet'} disabled={isPaying} onChange={() => onPayoutMethodChange('wallet')} />إيداع الحوالة في محفظة المستلم <span dir="ltr">{searchResult.wallet.maskedMobile}</span></label>}
+          {searchResult.wallet?.status === 'existing' && <p className="text-xs text-muted-foreground">للمستلم محفظة، لكن الإيداع المباشر غير متاح حتى مراجعة أهلية المحفظة.</p>}
+          {searchResult.wallet?.status === 'unknown' && <p className="text-xs text-muted-foreground">تعذر التحقق من المحفظة. الصرف النقدي متاح.</p>}
+        </fieldset>}
         <DialogFooter className="gap-2 sm:gap-0">
           <DialogClose asChild>
             <Button variant="outline" disabled={isPaying}>
@@ -1122,10 +1138,10 @@ function PayConfirmDialog({
             {isPaying ? (
               <div className="flex items-center gap-2">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>جاري الدفع...</span>
+                <span>{payoutMethod === 'wallet' ? 'جاري الإيداع...' : 'جاري الصرف...'}</span>
               </div>
             ) : (
-              <span>تأكيد الدفع</span>
+              <span>{payoutMethod === 'wallet' ? 'إيداع الحوالة في المحفظة' : 'تأكيد الصرف النقدي'}</span>
             )}
           </Button>
         </DialogFooter>
@@ -1169,10 +1185,10 @@ function PaySuccessReceipt({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-lg font-bold">تم الدفع بنجاح</h2>
+              <h2 className="text-lg font-bold">{payResult.payoutMethod === 'wallet' ? 'تم إيداع الحوالة في المحفظة' : 'تم الدفع بنجاح'}</h2>
               <Badge variant="secondary" className="text-xs bg-emerald-100 text-emerald-700">مكتمل</Badge>
             </div>
-            <p className="text-sm text-muted-foreground">يمكنك إنشاء محفظة للمستلم أو حفظ الإيصال</p>
+            <p className="text-sm text-muted-foreground">{payResult.payoutMethod === 'wallet' ? 'تمت تسوية الحوالة في محفظة المستلم' : 'يمكنك حفظ الإيصال أو بدء بحث جديد'}</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1191,7 +1207,13 @@ function PaySuccessReceipt({
         </div>
       </div>
 
-      {Number.isSafeInteger(payResult.txId) && payResult.txId > 0 && (
+      {payResult.payoutMethod === 'wallet' && payResult.recipientWalletId && (
+        <div className="print:hidden rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950">
+          <strong>تمت إضافة مبلغ الحوالة إلى محفظة المستلم</strong>
+          <Button asChild variant="outline" className="mr-3"><Link href={`/dashboard/wallet/${payResult.recipientWalletId}`}>عرض المحفظة</Link></Button>
+        </div>
+      )}
+      {payResult.payoutMethod === 'cash' && payResult.recipientWalletStatus === 'none' && Number.isSafeInteger(payResult.txId) && payResult.txId > 0 && (
         <section className="print:hidden rounded-xl border-2 border-teal-400/60 bg-gradient-to-l from-teal-50 via-emerald-50 to-white p-4 shadow-sm sm:p-5" aria-label="إنشاء محفظة للمستلم">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
@@ -1216,6 +1238,12 @@ function PaySuccessReceipt({
           </div>
         </section>
       )}
+      {payResult.payoutMethod === 'cash' && payResult.recipientWalletStatus === 'existing' && (
+        <p className="print:hidden rounded-lg border bg-muted/40 p-3 text-sm">للمستلم محفظة موجودة. لا يمكن إنشاء محفظة أخرى لنفس الهوية.</p>
+      )}
+      {payResult.payoutMethod === 'cash' && payResult.recipientWalletStatus === 'eligible' && (
+        <p className="print:hidden rounded-lg border bg-muted/40 p-3 text-sm">للمستلم محفظة موجودة. تمت تسوية هذه الحوالة نقداً، ولا يمكن إيداعها مرة ثانية في المحفظة.</p>
+      )}
 
       {/* Printable slip — A5 remittance document */}
       <div className="print-area max-w-2xl mx-auto">
@@ -1237,7 +1265,7 @@ function PaySuccessReceipt({
             {/* Banner divider */}
             <div className="flex items-center gap-2">
               <div className="h-1 flex-1 bg-primary rounded-full" />
-              <span className="text-xs font-extrabold text-primary">إيصال صرف حوالة</span>
+               <span className="text-xs font-extrabold text-primary">{payResult.payoutMethod === 'wallet' ? 'إيصال إيداع حوالة في المحفظة' : 'إيصال صرف حوالة'}</span>
               <div className="h-1 flex-1 bg-primary rounded-full" />
             </div>
 
@@ -1263,7 +1291,7 @@ function PaySuccessReceipt({
                   <Coins className="h-4 w-4" />
                 </span>
                 <div>
-                  <p className="text-[10px] font-bold text-primary leading-tight">المبلغ المصروف</p>
+                     <p className="text-[10px] font-bold text-primary leading-tight">{payResult.payoutMethod === 'wallet' ? 'المبلغ المودع' : 'المبلغ المصروف'}</p>
                   <p className="whitespace-nowrap font-mono text-base font-extrabold text-foreground leading-tight" dir="ltr">
                     {fmt(payResult.totalAmount)}{" "}
                     <span className="text-[10px] font-bold text-muted-foreground">{currency}</span>
@@ -1348,14 +1376,14 @@ function PaySuccessReceipt({
           <div className="border-t-2 border-dashed border-border/40 bg-muted/20 px-4 py-2.5 text-[10px] text-muted-foreground">
             <div className="flex items-center justify-between gap-2 whitespace-nowrap">
               <span>
-                تم الصرف عبر الوكيل: <span className="font-semibold text-foreground">{agentName || "—"}</span>
+                 {payResult.payoutMethod === 'wallet' ? 'تم الإيداع بواسطة الوكيل:' : 'تم الصرف عبر الوكيل:'} <span className="font-semibold text-foreground">{agentName || "—"}</span>
               </span>
               <span className="font-mono font-semibold text-foreground whitespace-nowrap" dir="ltr">
                 {formatReceiptTimestamp(paidAt)}
               </span>
             </div>
             <div className="mt-2 border-t border-border/40 pt-2 text-center">
-              <span className="font-medium text-muted-foreground">هذا الإيصال سند إثبات لعملية الدفع</span>
+               <span className="font-medium text-muted-foreground">{payResult.payoutMethod === 'wallet' ? 'هذا الإيصال سند إثبات لإيداع الحوالة في المحفظة' : 'هذا الإيصال سند إثبات لعملية الدفع'}</span>
             </div>
           </div>
         </div>
@@ -1381,6 +1409,9 @@ function normalizePayResult(data: unknown, searchResult: SearchResult | null): P
     commission: Number(d.commission ?? d.fee ?? 0),
     totalAmount: Number(d.totalAmount ?? d.total_amount ?? d.total ?? amount),
     status: String(d.status ?? ""),
+    payoutMethod: d.payoutMethod === 'wallet' ? 'wallet' : 'cash',
+    recipientWalletId: Number(d.recipientWalletId) || undefined,
+    recipientWalletStatus: String(d.recipientWalletStatus ?? searchResult?.wallet?.status ?? 'unknown'),
   }
 }
 
@@ -1420,6 +1451,16 @@ export function RemittanceSearchPay() {
   const recoveryChecksRef = useRef(0)
   const recoveryMountedRef = useRef(true)
   const [payResult, setPayResult] = useState<PayResult | null>(null)
+  const [payoutMethod, setPayoutMethod] = useState<'cash' | 'wallet'>('cash')
+  const loadRecipientWallet = async (token: string) => {
+    let wallet: NonNullable<SearchResult['wallet']> = { status: 'unknown' }
+    try {
+      const response = await apiClient.agentRecipientWallet(token)
+      if (response.success && response.wallet) wallet = response.wallet
+    } catch { /* An unavailable lookup must never offer wallet payout or duplicate registration. */ }
+    setSearchResult(current => current?.searchToken === token ? { ...current,wallet } : current)
+    if (wallet.status !== 'eligible') setPayoutMethod('cash')
+  }
   const [paidAt, setPaidAt] = useState<Date>(new Date())
 
   const [showConfirmDialog, setShowConfirmDialog] = useState(false)
@@ -1467,6 +1508,7 @@ export function RemittanceSearchPay() {
     if (pending) {
       recoveryKeyRef.current = pending.key
       setSearchResult(pending.snapshot)
+      setPayoutMethod(pending.snapshot.pendingPayoutMethod || 'cash')
       setPaymentState('uncertain')
       setPaymentMessage('تم استعادة عملية صرف لم تُحسم نتيجتها. تحقق من العملية السابقة قبل أي صرف جديد.')
     }
@@ -1660,6 +1702,7 @@ export function RemittanceSearchPay() {
     }
     setSearchResult(null)
     setPayResult(null)
+    setPayoutMethod('cash')
     setIsSearching(true)
 
     try {
@@ -1773,6 +1816,7 @@ export function RemittanceSearchPay() {
         idempotencyKey: getOrCreatePayoutKey(searchResult),
       }
       setIdentityAuth(auth)
+      await loadRecipientWallet(searchResult.searchToken)
       // Confirmation succeeded — now it's safe to reveal the stored document
       // images. The confirmed identity decides the payout: if it differs from
       // the card the agent was previewing, snap the display to the paid one.
@@ -1816,6 +1860,7 @@ export function RemittanceSearchPay() {
       senderName: searchResult.senderName, senderMobile: searchResult.senderMobile,
       receiverName: searchResult.receiverName, receiverMobile: searchResult.receiverMobile,
       identityStatus: 'existing' as const, candidates: [],
+      pendingPayoutMethod: payoutMethod,
     } })
     try {
       const response = await apiClient.agentRemittancePay(
@@ -1825,6 +1870,7 @@ export function RemittanceSearchPay() {
           inputRemittanceId: searchResult.reference,
           identityAuthorizationToken: auth.token,
           identityId: auth.identityId,
+          payoutMethod,
         },
         auth.idempotencyKey
       )
@@ -1952,6 +1998,7 @@ export function RemittanceSearchPay() {
         setSelectedIdentityId('')
         if (!data.identityAuthorizationToken || !data.identityId) throw new Error('Missing identity authorization')
         setIdentityAuth({ token: data.identityAuthorizationToken,identityId: data.identityId,idempotencyKey: getOrCreatePayoutKey(searchResult) })
+        await loadRecipientWallet(searchResult.searchToken)
         setStoredDocPreviews(storedPreviews(searchResult.searchToken,document))
         setConfirmIdNumber('')
         applyIdentityPreview(document)
@@ -2053,6 +2100,7 @@ export function RemittanceSearchPay() {
           idempotencyKey: getOrCreatePayoutKey(searchResult),
         }
         setIdentityAuth(auth)
+        await loadRecipientWallet(searchResult.searchToken)
       }
       if (!auth) {
         toast.error("يجب التحقق من هوية المستلم قبل الدفع")
@@ -2083,6 +2131,7 @@ export function RemittanceSearchPay() {
     setInputRemittanceId("")
     setSearchResult(null)
     setPayResult(null)
+    setPayoutMethod('cash')
     setIdNumber("")
     setHolderReview(null)
     setHolderReviewed(false)
@@ -2120,6 +2169,17 @@ export function RemittanceSearchPay() {
   if (searchResult) {
     return (
       <>
+        {identityAuth && searchResult.wallet && !paymentUnresolved && (
+          <div className={`mb-4 rounded-lg border p-3 text-sm ${searchResult.wallet.status === 'eligible' ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'bg-muted/40'}`}>
+            {searchResult.wallet.status === 'eligible'
+              ? <>المستلم لديه محفظة مطابقة للهوية <span dir="ltr">{searchResult.wallet.maskedMobile}</span>. اختر الإيداع في المحفظة أو الصرف النقدي عند تأكيد الدفع.</>
+              : searchResult.wallet.status === 'none'
+                ? 'لا توجد محفظة للمستلم. يمكنك صرف الحوالة نقداً ثم إنشاء محفظة بعد اكتمال الصرف.'
+                : searchResult.wallet.status === 'existing'
+                  ? 'للمستلم محفظة موجودة لكن الإيداع فيها غير متاح. الصرف النقدي متاح؛ إنشاء محفظة أخرى غير مسموح.'
+                  : 'تعذر التحقق من حالة محفظة المستلم. الصرف النقدي متاح؛ لن يُعرض إنشاء محفظة قبل التحقق من عدم وجود أخرى.'}
+          </div>
+        )}
         {paymentState !== "idle" && (
           <Alert
             variant={paymentState === "failed" ? "destructive" : "default"}
@@ -2281,6 +2341,8 @@ export function RemittanceSearchPay() {
           backPreview={backPreview}
           isPaying={isPaying}
           onConfirm={() => void handleConfirmPay(false)}
+          payoutMethod={payoutMethod}
+          onPayoutMethodChange={setPayoutMethod}
         />
       </>
     )

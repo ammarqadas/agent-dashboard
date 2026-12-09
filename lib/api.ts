@@ -618,6 +618,7 @@ class ApiClient {
       inputRemittanceId: string
       identityAuthorizationToken: string
       identityId: string
+      payoutMethod?: 'cash' | 'wallet'
     },
     idempotencyKey: string
   ) {
@@ -635,6 +636,12 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ operation, idempotencyKey }),
       redirectOnUnauthorized: false,
+    })
+  }
+
+  async agentRecipientWallet(searchToken: string) {
+    return this.request('/agent/remittance/recipient-wallet', {
+      method: 'POST', body: JSON.stringify({ searchToken }),
     })
   }
 
