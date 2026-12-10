@@ -435,6 +435,14 @@ export function RemittanceForm() {
 
   const submitSend = async (confirmDataToSend: typeof confirmData, recoveryCheck = false, automaticCheck = false) => {
     if (!confirmDataToSend || sendInFlightRef.current) return false
+    if (!recoveryCheck && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setSendState('failed')
+      setSendTimedOut(false)
+      setNextCheckAt(null)
+      setSendMessage('لا يوجد اتصال بالإنترنت. لم يُرسل طلب الحوالة. تحقق من الاتصال ثم اضغط إرسال مجدداً.')
+      toast.error('لم يُرسل الطلب — لا يوجد اتصال بالإنترنت')
+      return false
+    }
     sendRestoredRef.current = false
     if (recoveryCheck && sendRecoveryTimerRef.current !== null) {
       window.clearTimeout(sendRecoveryTimerRef.current)
@@ -492,6 +500,16 @@ export function RemittanceForm() {
           searchToken: confirmDataToSend.commission.searchToken,
         } : {}),
       }, idempotencyKey)
+
+      if (!recoveryCheck && response.attemptDispatched === false) {
+        clearPendingRemittance('send')
+        setSendState('failed')
+        setSendTimedOut(false)
+        setSendMessage(response.message || 'لم يُرسل طلب الحوالة. يمكنك المحاولة مجدداً.')
+        toast.error(response.message || 'لم يُرسل طلب الحوالة')
+        // Retain the same request key for a safe retry; no recovery polling is needed.
+        return false
+      }
 
       if (response.success && (!recoveryCheck || response.status === 'completed')) {
         clearPendingRemittance('send')

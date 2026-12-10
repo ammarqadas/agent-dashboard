@@ -136,6 +136,12 @@ class ApiClient {
       ...requestOptions
     } = options
     const method = (requestOptions.method || 'GET').toUpperCase()
+    // A preflight offline rejection has not called fetch. Do not confuse it
+    // with a network failure after dispatch, whose financial outcome is unknown.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { success: false, code: 'OFFLINE', attemptDispatched: false,
+        message: 'لا يوجد اتصال بالإنترنت. لم يُرسل الطلب؛ تحقق من الاتصال ثم حاول مجدداً.' }
+    }
     const headers = new Headers(requestOptions.headers)
     const isFormData =
       typeof FormData !== 'undefined' && requestOptions.body instanceof FormData
