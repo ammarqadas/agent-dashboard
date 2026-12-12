@@ -10,6 +10,7 @@ import { apiClient, type AgentWalletRegistration } from '@/lib/api'
 import { AgentRegistrationOtp, type OtpDelivery } from '@/components/agent-registration-otp'
 import { WalletIdentity } from '@/components/wallet-identity'
 import type { LinkedIdentity } from '@/components/identity'
+import { ArrowLeft, CheckCircle2, Loader2, Phone, RefreshCw, ShieldCheck, User, Wallet } from 'lucide-react'
 
 const cacheKey = 'agent-wallet-registration-id'
 type Stage = 'start' | 'verify_mobile' | 'identity' | 'complete'
@@ -119,12 +120,70 @@ export function WalletCreate() {
   </div>
   const selectClass = 'h-10 w-full rounded-md border bg-background px-3 text-sm'
 
-  if (created) return <Card><CardHeader><CardTitle>تم إنشاء المحفظة</CardTitle><CardDescription>{created.active ? 'المحفظة مفعّلة.' : 'الحساب غير مفعّل حتى استكمال قرار التفعيل.'}</CardDescription></CardHeader>
-    <CardContent className="space-y-4"><p>{created.name} · <span dir="ltr">{created.mobile}</span></p>
-      <Button asChild><Link href={`/dashboard/wallet/${created.id}`}>تفاصيل المحفظة والتفعيل</Link></Button>
-      <Button variant="outline" onClick={reset}>تسجيل عميل آخر</Button>
+  if (created) return <Card className="mx-auto max-w-3xl overflow-hidden border-emerald-500/30">
+    <CardHeader className="border-b border-emerald-500/15 bg-emerald-500/5 p-5 sm:p-6">
+      <div className="flex items-center gap-3"><div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white"><CheckCircle2 className="h-6 w-6" /></div>
+        <div><CardTitle className="text-xl">تم إنشاء المحفظة بنجاح</CardTitle><CardDescription className="mt-1">{created.active ? 'المحفظة مفعّلة.' : 'تم إنشاء الحساب. التفعيل هو الخطوة التالية.'}</CardDescription></div></div>
+    </CardHeader>
+    <CardContent className="space-y-4 p-5 sm:p-6"><p className="font-semibold">{created.name} · <span dir="ltr">{created.mobile}</span></p>
+      <div className="flex flex-col gap-2 sm:flex-row"><Button asChild className="h-11"><Link href={`/dashboard/wallet/${created.id}`}>تفاصيل المحفظة والتفعيل<ArrowLeft className="mr-2 h-4 w-4" /></Link></Button>
+      <Button variant="outline" className="h-11" onClick={reset}>تسجيل عميل آخر</Button></div>
       <p className="text-sm text-muted-foreground">يؤكد العميل بياناته ويعيّن كلمة مروره بنفسه من التطبيق.</p>
     </CardContent></Card>
+
+  if (registration && stage === 'complete') {
+    const ready = registration.canComplete && registration.mobileVerified
+    return <Card className="mx-auto max-w-3xl overflow-hidden border-primary/25 shadow-sm">
+      <CardHeader className="space-y-4 border-b bg-primary/5 p-5 sm:p-6">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs font-bold text-primary">الخطوة الأخيرة · إنشاء المحفظة</p>
+          <Button type="button" size="sm" variant="ghost" className="text-muted-foreground" disabled={busy} onClick={() => void run(() => apiClient.getWalletRegistration(registration.id))}>
+            <RefreshCw className={`ml-1.5 h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />تحديث الحالة
+          </Button>
+        </div>
+        <div className="flex items-start gap-3">
+          <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${ready ? 'bg-emerald-600 text-white' : 'bg-muted text-muted-foreground'}`}>
+            {ready ? <CheckCircle2 className="h-6 w-6" /> : <Wallet className="h-6 w-6" />}
+          </div>
+          <div><CardTitle className="text-xl sm:text-2xl">{ready ? 'جاهزة لإنشاء المحفظة' : 'راجع بيانات التسجيل'}</CardTitle>
+            <CardDescription className="mt-1.5 leading-relaxed">{ready ? 'اكتمل التحقق والبيانات المطلوبة. راجع ملخص العميل ثم أنشئ المحفظة.' : 'استكمل المتطلبات قبل إنشاء المحفظة.'}</CardDescription></div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-5 p-5 sm:p-6">
+        {error && <p role="alert" className="rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
+        {ready && <div className="grid grid-cols-3 gap-2" aria-label="متطلبات التسجيل مكتملة">
+          {[{ label: 'بيانات العميل',icon: User },{ label: 'الجوال مؤكد',icon: Phone },{ label: 'بيانات الهوية',icon: ShieldCheck }].map(({ label,icon: Icon }) => {
+            return <div key={label} className="flex flex-col items-center gap-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-2 py-3 text-center text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              <Icon className="h-4 w-4" /><span>{label}</span><CheckCircle2 className="h-3.5 w-3.5" />
+            </div>
+          })}
+        </div>}
+        <section className="overflow-hidden rounded-xl border" aria-label="ملخص العميل">
+          <div className="border-b bg-muted/30 px-4 py-3"><h3 className="text-sm font-semibold">ملخص العميل</h3></div>
+          <dl className="grid gap-x-6 gap-y-4 p-4 sm:grid-cols-2">
+            <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">الاسم الكامل</dt><dd className="mt-1 break-words font-semibold">{registration.personalData?.fullName || registration.name || '—'}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">جوال العميل</dt><dd className="mt-1 font-mono"><bdi dir="ltr">{registration.mobileMasked}</bdi></dd></div>
+            <div><dt className="text-xs text-muted-foreground">وثيقة الهوية</dt><dd className="mt-1 text-sm">{registration.documentType === 'passport' ? 'جواز سفر' : 'هوية وطنية'} · <bdi dir="ltr" className="font-mono">{registration.documentNumberMasked}</bdi></dd></div>
+            {registration.personalData?.address && <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">العنوان</dt><dd className="mt-1 break-words text-sm">{registration.personalData.address}</dd></div>}
+          </dl>
+        </section>
+        {(registration.nameMismatch || registration.documentExpired) && <div className="space-y-1 rounded-lg border border-amber-400/40 bg-amber-500/5 p-3 text-sm text-amber-800 dark:text-amber-300">
+          {registration.nameMismatch && <p>اختلاف الاسم يتطلب مراجعة المسؤول قبل التفعيل.</p>}
+          {registration.documentExpired && <p>الوثيقة منتهية الصلاحية وتتطلب قرار المسؤول قبل التفعيل.</p>}
+        </div>}
+        <div className="space-y-3 border-t pt-4">
+          <p className="text-sm text-muted-foreground">عند التأكيد، ستُنشأ المحفظة وحساباتها بحالة غير مفعّلة. يمكنك متابعة التفعيل من تفاصيل المحفظة.</p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button className="h-12 flex-1 text-base font-bold shadow-sm" disabled={busy || !ready} onClick={() => void run(() => apiClient.completeWalletRegistration(registration.id))}>
+              {busy ? <Loader2 className="ml-2 h-5 w-5 animate-spin" /> : <Wallet className="ml-2 h-5 w-5" />}{busy ? 'جارٍ إنشاء المحفظة...' : 'تأكيد وإنشاء المحفظة'}
+            </Button>
+            <Button variant="outline" className="h-12" disabled={busy} onClick={() => setStage('identity')}>مراجعة بيانات العميل</Button>
+          </div>
+        </div>
+        <div className="text-center"><Button size="sm" variant="ghost" className="text-muted-foreground" disabled={busy} onClick={reset}>بدء تسجيل عميل آخر</Button></div>
+      </CardContent>
+    </Card>
+  }
 
   return <Card className="mx-auto max-w-3xl"><CardHeader className="space-y-1 p-4"><CardTitle className="text-lg">تسجيل محفظة عميل</CardTitle><CardDescription>بيانات العميل ← تأكيد الجوال ← استكمال التسجيل</CardDescription></CardHeader>
     <CardContent className="space-y-3 p-4 pt-0">
@@ -166,12 +225,6 @@ export function WalletCreate() {
         onSaved={() => {}}
         onRegistered={value => apply(value)}
       />}
-      {registration && stage === 'complete' && <div className="space-y-3">
-        <p>اكتمل التحقق من الجوال والبيانات المطلوبة. ستُنشأ المحفظة وحساباتها الآن بحالة غير مفعّلة.</p>
-        {registration.nameMismatch && <p className="text-sm text-amber-700">اختلاف الاسم يتطلب مراجعة المسؤول قبل التفعيل.</p>}
-        {registration.documentExpired && <p className="text-sm text-amber-700">الوثيقة منتهية الصلاحية وتتطلب قرار المسؤول قبل التفعيل.</p>}
-        <Button disabled={busy || !registration.canComplete} onClick={() => void run(() => apiClient.completeWalletRegistration(registration.id))}>{busy ? 'جاري الإنشاء...' : 'إنشاء المحفظة'}</Button>
-      </div>}
       {registration?.mobileVerified && <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => setStage('identity')}>البيانات والهوية</Button>{registration.canComplete && <Button variant="outline" disabled={busy} onClick={() => setStage('complete')}>مراجعة وإنشاء</Button>}</div>}
       {registration && <Button variant="ghost" disabled={busy} onClick={reset}>بدء تسجيل آخر</Button>}
     </CardContent>
