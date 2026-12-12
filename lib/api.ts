@@ -32,7 +32,8 @@ export type AgentWalletRegistration = {
   documentType?: 'national' | 'passport'; documentNumberMasked?: string; documentNumber?: string; expiresAt?: string; proofExpiresAt?: string
   resendAfter: number; nextStep: 'verify_mobile' | 'personal_data' | 'identity' | 'complete' | 'completed'; canComplete: boolean
   personalData?: { fullName?: string; address?: string; gender?: string; dateOfBirth?: string; attributes?: Record<string,string> }
-  document?: { issueDate?: string; expiryDate?: string; issuePlace?: string; frontSaved?: boolean; backSaved?: boolean } | null
+  documentMatch?: string
+  document?: { id?: string; status?: 'pending' | 'verified' | 'rejected' | 'superseded'; holderFullName?: string; version?: number; issueDate?: string; expiryDate?: string; issuePlace?: string; frontSaved?: boolean; backSaved?: boolean } | null
   missingProfileFields?: string[]; documentIssues?: string[]; nameMismatch?: boolean; documentExpired?: boolean
   wallet?: { id: number; name: string; mobile: string; active: boolean }
 }

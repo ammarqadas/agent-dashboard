@@ -206,6 +206,7 @@ export const API_POLICY: RoutePolicy[] = [
   { pattern: ['agent', 'change-password'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
   { pattern: ['agent', 'create-wallet'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
   { pattern: ['agent', 'wallet-registrations', ':id'], methods: ['GET'], auth: 'agent' },
+  { pattern: ['agent', 'wallet-registrations', ':id', 'document-image'], methods: ['GET'], auth: 'agent', query: ['slot', 'variant', 'version'] },
   { pattern: ['agent', 'wallet-registrations', ':id', 'otp', 'send'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
   { pattern: ['agent', 'wallet-registrations', ':id', 'otp', 'verify'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
   { pattern: ['agent', 'wallet-registrations', ':id', 'personal-data'], methods: ['PATCH'], auth: 'agent', body: 'json', sensitive: true },

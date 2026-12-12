@@ -1043,8 +1043,8 @@ function PayConfirmDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[90dvh] w-[calc(100vw_-_2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl lg:max-w-4xl">
+        <DialogHeader className="shrink-0 border-b bg-muted/20 px-5 py-4 pl-12 text-right sm:px-6 sm:pl-12">
           <DialogTitle className="flex items-center gap-2">
             <CheckCircle2 className="h-5 w-5 text-primary" />
             {payoutMethod === 'wallet' ? 'تأكيد الإيداع في المحفظة' : 'تأكيد الصرف النقدي'}
@@ -1054,59 +1054,68 @@ function PayConfirmDialog({
           </DialogDescription>
         </DialogHeader>
 
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
         {searchResult && (
           <div className="space-y-3 text-sm">
-            <div className="space-y-3">
-              <div className="rounded-lg border bg-muted/30 p-4 space-y-1">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="min-w-0 rounded-lg border bg-muted/30 p-3 space-y-1">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground">
                   <User className="h-3.5 w-3.5" /> المرسل
                 </div>
-                <div className="font-medium">{searchResult.senderName}</div>
+                <div className="break-words font-medium">{searchResult.senderName}</div>
                 <div className="font-mono text-xs" dir="ltr">{searchResult.senderMobile}</div>
               </div>
-              <div className="rounded-lg border bg-muted/30 p-4 space-y-1">
+              <div className="min-w-0 rounded-lg border bg-muted/30 p-3 space-y-1">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground">
                   <User className="h-3.5 w-3.5" /> المستلم
                 </div>
-                <div className="font-medium">{searchResult.receiverName}</div>
+                <div className="break-words font-medium">{searchResult.receiverName}</div>
                 <div className="font-mono text-xs" dir="ltr">{searchResult.receiverMobile}</div>
               </div>
             </div>
-            <div className="rounded-lg border bg-muted/30 p-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-lg border border-primary/25 bg-primary/5 p-3">
               <div className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground mb-1">
                 <Coins className="h-3.5 w-3.5" /> المبلغ
               </div>
-              <div className="font-mono font-bold text-lg">
+              <div className="font-mono font-bold text-xl" dir="ltr">
                 {searchResult.amount?.toLocaleString()} {searchResult.currencyCode}
               </div>
             </div>
-            <div className="rounded-lg border bg-muted/30 p-4 space-y-1">
+            <div className="rounded-lg border border-primary/25 bg-primary/5 p-3">
+              <p className="text-xs text-muted-foreground">طريقة تسليم الحوالة</p>
+              <p className="mt-1 font-bold">{payoutMethod === 'wallet' ? 'إيداع في محفظة المستلم' : 'صرف نقدي عبر الوكيل'}</p>
+              {payoutMethod === 'wallet' && <p dir="ltr" className="mt-1 text-xs">{searchResult.wallet?.maskedMobile}</p>}
+            </div>
+            </div>
+            <div className="grid items-start gap-3 md:grid-cols-2">
+            <div className="min-w-0 rounded-lg border bg-muted/30 p-3 space-y-2">
               <div className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground mb-1">
                 <CreditCard className="h-3.5 w-3.5" /> هوية المستلم
               </div>
-              <div className="flex justify-between">
+              <div className="flex flex-wrap justify-between gap-2">
                 <span className="text-muted-foreground">رقم الهوية</span>
                 <span className="font-mono" dir="ltr">{idNumber || "—"}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex flex-wrap justify-between gap-2">
                 <span className="text-muted-foreground">النوع</span>
                 <span>{ID_TYPE_LABELS[idType]}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex flex-wrap justify-between gap-2">
                 <span className="text-muted-foreground">تاريخ الإصدار</span>
                 <span className="font-mono" dir="ltr">{issueDate || "—"}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex flex-wrap justify-between gap-2">
                 <span className="text-muted-foreground">تاريخ الانتهاء</span>
                 <span className="font-mono" dir="ltr">{expiryDate || "—"}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex flex-wrap justify-between gap-2">
                 <span className="text-muted-foreground">جهة الإصدار</span>
                 <span>{issuePlace || "—"}</span>
               </div>
             </div>
             {(frontPreview || backPreview) && (
-              <div className="rounded-lg border bg-muted/30 p-4 space-y-2">
+               <div className="min-w-0 rounded-lg border bg-muted/30 p-3 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground">
                   <FileImage className="h-3.5 w-3.5" /> صور الهوية المرفقة
                 </div>
@@ -1115,32 +1124,28 @@ function PayConfirmDialog({
                     <p className="text-[11px] text-muted-foreground">الوجه (أمام)</p>
                     {frontPreview ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
-                      <img src={frontPreview} alt="هوية - أمام" className="h-24 w-full rounded-md border object-cover" />
+                      <img src={frontPreview} alt="هوية - أمام" className="h-28 w-full rounded-md border bg-background object-contain sm:h-36" />
                     ) : (
-                      <div className="h-24 rounded-md border border-dashed" />
+                      <div className="h-28 rounded-md border border-dashed sm:h-36" />
                     )}
                   </div>
                   <div className="space-y-1">
                     <p className="text-[11px] text-muted-foreground">الظهر (خلف)</p>
                     {backPreview ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
-                      <img src={backPreview} alt="هوية - خلف" className="h-24 w-full rounded-md border object-cover" />
+                      <img src={backPreview} alt="هوية - خلف" className="h-28 w-full rounded-md border bg-background object-contain sm:h-36" />
                     ) : (
-                      <div className="h-24 rounded-md border border-dashed" />
+                      <div className="h-28 rounded-md border border-dashed sm:h-36" />
                     )}
                   </div>
                 </div>
               </div>
             )}
+            </div>
           </div>
         )}
-
-        <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
-          <p className="text-xs text-muted-foreground">طريقة تسليم الحوالة</p>
-          <p className="mt-1 font-bold">{payoutMethod === 'wallet' ? 'إيداع في محفظة المستلم' : 'صرف نقدي عبر الوكيل'}</p>
-          {payoutMethod === 'wallet' && <p dir="ltr" className="text-xs">{searchResult?.wallet?.maskedMobile}</p>}
         </div>
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter className="shrink-0 gap-2 border-t bg-background px-4 py-3 sm:px-5">
           <DialogClose asChild>
             <Button variant="outline" disabled={isPaying}>
               إلغاء

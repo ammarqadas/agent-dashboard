@@ -28,9 +28,10 @@ function registrationIdentity(registration: AgentWalletRegistration): LinkedIden
     dateOfBirth: registration.personalData?.dateOfBirth || null,
     gender: (registration.personalData?.gender as 'male' | 'female') || null,
     status: 'pending',
-    documentRef: 'registration',
+    documentRef: document?.id || 'registration',
     linkedDocument: {
-      id: 'registration',
+      id: document?.id || 'registration',
+      holderFullName: document?.holderFullName,
       attachmentType: registration.documentType === 'passport' ? 'passport' : 'national',
       number: registration.documentNumber || '',
       issueDate: document?.issueDate || null,
@@ -40,7 +41,7 @@ function registrationIdentity(registration: AgentWalletRegistration): LinkedIden
         ...(document?.frontSaved ? [{ slot: 'front', status: 'available' }] : []),
         ...(document?.backSaved ? [{ slot: 'back', status: 'available' }] : []),
       ],
-      status: 'pending',
+      status: document?.status || 'pending',
     },
   }
 }
@@ -154,7 +155,8 @@ export function WalletCreate() {
         </fieldset><Button disabled={busy} type="submit">{busy ? 'جاري الحفظ وإرسال الرمز...' : 'حفظ وإرسال رمز التحقق'}</Button>
       </form>}
       {registration && stage === 'verify_mobile' && <AgentRegistrationOtp key={registration.id} registrationId={registration.id} mobileMasked={registration.mobileMasked} resendAfter={registration.resendAfter} initialDelivery={otpDelivery} onVerified={value => { sequence.current++; apply(value) }} />}
-      {registration && stage === 'identity' && <WalletIdentity
+      {registration?.documentMatch && <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">تعذر اختيار الوثيقة تلقائياً لوجود تعارض أو أكثر من سجل. يلزم مراجعة الوثيقة المحفوظة؛ لا ترفع نسخة جديدة.</p>}
+      {registration && !registration.documentMatch && stage === 'identity' && <WalletIdentity
         key={registration.id}
         wallet={registrationWallet(registration)}
         identity={registrationIdentity(registration)}
@@ -162,7 +164,7 @@ export function WalletCreate() {
         loading={busy}
         compact
         onSaved={() => {}}
-        onRegistered={() => void run(() => apiClient.getWalletRegistration(registration.id))}
+        onRegistered={value => apply(value)}
       />}
       {registration && stage === 'complete' && <div className="space-y-3">
         <p>اكتمل التحقق من الجوال والبيانات المطلوبة. ستُنشأ المحفظة وحساباتها الآن بحالة غير مفعّلة.</p>

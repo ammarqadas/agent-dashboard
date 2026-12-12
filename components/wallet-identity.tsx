@@ -68,7 +68,9 @@ export function WalletIdentity({ wallet, identity, loading = false, onSaved, onB
     setDraft(values)
   }, [snapshot])
 
-  const imageBase = walletIdentityImageBase(wallet.identityLink?.identityRef, imageVersion)
+  const imageBase = registration?.document?.id
+    ? `/api/proxy/agent/wallet-registrations/${encodeURIComponent(registration.id)}/document-image?version=${imageVersion}`
+    : walletIdentityImageBase(wallet.identityLink?.identityRef, imageVersion)
   const images = useIdentityImages(["front", "back"], storedIdentityPreviewMap(linkedIdentityImages(identity, imageBase)))
   const hasImages = Object.values(images.files).some(Boolean)
   const savedSlots = {
@@ -135,6 +137,17 @@ export function WalletIdentity({ wallet, identity, loading = false, onSaved, onB
       <div className={`${fieldGap} ${compact ? "" : "md:col-span-2"}`}><Label htmlFor="wallet-issuePlace">مكان الإصدار</Label><Input id="wallet-issuePlace" value={draft.idIssuePlace} disabled={disabled || verifiedDocument} onChange={event => setDraft({ ...draft, idIssuePlace: event.target.value })} /></div>
     </div>
   )
+  const verifiedDocumentView = registration && verifiedDocument ? (
+    <div className="space-y-3">
+      <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">الهوية موثّقة · للعرض فقط</p>
+      <dl className="grid gap-2 text-sm">
+        {([
+          ['صاحب الوثيقة',document?.holderFullName || draft.fullName],
+          ['تاريخ الإصدار',draft.idIssueDate],['تاريخ الانتهاء',draft.expdate],['مكان الإصدار',draft.idIssuePlace],
+        ] as const).map(([label,value]) => <div key={label} className="flex flex-wrap justify-between gap-2"><dt className="text-muted-foreground">{label}</dt><dd>{value || '—'}</dd></div>)}
+      </dl>
+    </div>
+  ) : null
   const keyInfo = !registration ? null : (
     <div className="mb-4 rounded-xl border border-primary/20 bg-primary/5 p-3">
       <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-primary"><Info className="h-3.5 w-3.5" />من خطوة إنشاء المحفظة — لا يمكن تغييرها هنا</div>
@@ -178,7 +191,7 @@ export function WalletIdentity({ wallet, identity, loading = false, onSaved, onB
         {compact ? (
           <>
             {keyInfo}
-            {(Boolean(document?.holderFullName) || (verifiedDocument && !locked)) && <div className="mb-3 space-y-1">{documentNotes}</div>}
+            {!verifiedDocumentView && (Boolean(document?.holderFullName) || (verifiedDocument && !locked)) && <div className="mb-3 space-y-1">{documentNotes}</div>}
             <div className="grid items-start gap-4 md:grid-cols-2">
               <Card className="overflow-hidden">
                 <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2.5 text-sm font-semibold">
@@ -186,7 +199,7 @@ export function WalletIdentity({ wallet, identity, loading = false, onSaved, onB
                   بيانات الوثيقة والصور
                 </div>
                 <div className="p-4">
-                  {documentMetaFields}
+                  {verifiedDocumentView || documentMetaFields}
                   <div className="mt-4 border-t pt-3">
                     <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><ImageIcon className="h-3.5 w-3.5 text-primary" />صور الوثيقة</div>
                     {!locked && !verifiedDocument && <p className="mb-2 text-xs text-muted-foreground">صورة الوجه الأمامي مطلوبة. صورة الوجه الخلفي اختيارية.</p>}
