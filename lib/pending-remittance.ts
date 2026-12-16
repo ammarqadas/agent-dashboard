@@ -29,6 +29,27 @@ export function loadPendingRemittance<T>(operation: Operation): PendingRemittanc
 export function clearPendingRemittance(operation: Operation) {
   try { const key = storageKey(operation); if (key) sessionStorage.removeItem(key) } catch {}
 }
+function archivedStorageKey() {
+  const key = storageKey('send')
+  return key ? `${key}:archived` : null
+}
+export function loadArchivedSends<T>(): PendingRemittance<T>[] {
+  try {
+    const key = archivedStorageKey()
+    const stored = key ? JSON.parse(sessionStorage.getItem(key) || '[]') : []
+    return Array.isArray(stored) ? stored.filter(item => item && typeof item.key === 'string' &&
+      item.snapshot && typeof item.startedAt === 'number') : []
+  } catch { return [] }
+}
+/** Do not unlock if the original attempt cannot be preserved. */
+export function saveArchivedSends<T>(attempts: PendingRemittance<T>[]): boolean {
+  try {
+    const key = archivedStorageKey()
+    if (!key) return false
+    sessionStorage.setItem(key, JSON.stringify(attempts))
+    return true
+  } catch { return false }
+}
 export function hasUncertainRemittanceOutcome(response: Record<string, any>) {
   if (response.code === 'PROVIDER_REJECTED' && response.status === 'failed') return false
   if (response.attemptDispatched === false) return false

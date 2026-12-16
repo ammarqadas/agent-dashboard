@@ -58,7 +58,6 @@ const NAV: Array<{ title: string; items: NavItem[] }> = [
   //   title: "العمليات الجماعية",
   //   items: [
   //     { href: "/dashboard/deposit/bulk", label: "إيداع جماعي", icon: Upload },
-  //     { href: "/dashboard/remittance/bulk", label: "حوالة جماعية", icon: ArrowRight },
   //   ],
   // },
   {

@@ -27,6 +27,7 @@ declare module 'next/server' {
 // }
 
 declare module 'next/navigation' {
+  export function notFound(): never
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   export const useRouter: any
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -43,5 +44,4 @@ declare namespace JSX {
     [elemName: string]: any
   }
 }
-
 

@@ -637,38 +637,19 @@ class ApiClient {
     })
   }
 
-  // Recover by verification; never resubmit send/pay or consume identity tokens.
+  // Recovery decisions belong to the backend; clients submit only original identity.
   async agentRemittanceVerify(operation: 'send' | 'pay', idempotencyKey: string) {
     return this.request<Record<string, any>>('/agent/remittance/verify', {
       method: 'POST',
       body: JSON.stringify({ operation, idempotencyKey }),
       redirectOnUnauthorized: false,
+      timeoutMs: SEND_TIMEOUT_MS,
     })
   }
 
   async agentRecipientWallet(searchToken: string) {
     return this.request('/agent/remittance/recipient-wallet', {
       method: 'POST', body: JSON.stringify({ searchToken }),
-    })
-  }
-
-  // Agent Bulk Remittance
-  async agentBulkRemittance(data: {
-    senderName: string
-    senderMobile: string
-    currency: string | number
-    distWallet: string | number
-    remittances: {
-      amount: number
-      receiverName: string
-      receiverMobile: string
-    }[]
-    notes?: string
-    commission?: number
-  }) {
-    return this.request('/agent/bulk-remittance', {
-      method: 'POST',
-      body: JSON.stringify({ payload: data }),
     })
   }
 

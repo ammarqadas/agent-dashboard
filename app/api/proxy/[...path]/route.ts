@@ -313,6 +313,8 @@ async function handleProxy(
       ? typeof body === 'string' && JSON.parse(body).configType === 'send'
         ? SEND_UPSTREAM_TIMEOUT_MS
         : PAYOUT_UPSTREAM_TIMEOUT_MS
+      : joinedPath === 'agent/remittance/verify'
+        ? SEND_UPSTREAM_TIMEOUT_MS
       : identityUpload
         ? IDENTITY_UPLOAD_UPSTREAM_TIMEOUT_MS
         : UPSTREAM_TIMEOUT_MS

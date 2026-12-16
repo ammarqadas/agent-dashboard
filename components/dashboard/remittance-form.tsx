@@ -27,6 +27,7 @@ import { CheckCircle2, ArrowRightLeft, User, Phone, Coins, Loader2, AlertTriangl
 import { toast } from "sonner"
 import { apiClient } from "@/lib/api"
 import { savePendingRemittance, loadPendingRemittance, clearPendingRemittance, hasUncertainRemittanceOutcome, remittanceSessionKey, VERIFICATION_DELAYS_MS, SEND_MAX_AUTO_VERIFICATIONS } from "@/lib/pending-remittance"
+import { loadArchivedSends, saveArchivedSends, type PendingRemittance } from "@/lib/pending-remittance"
 import { formatReceiptTimestamp, pickString } from "@/lib/utils"
 import { SharePdfButton } from "@/components/receipt/share-pdf-button"
 import { BrandLogo, BrandName } from "@/components/brand-provider"
@@ -145,14 +146,17 @@ export function RemittanceForm() {
   } | null>(null)
 
   // Send outcome state machine — mirrors the pay flow so a timed-out send is
-  // reconciled against the upstream (same idempotency key) instead of retried
-  // blindly into a duplicate operation.
+  // recovered by the backend using only the original attempt identity.
   const [sendState, setSendState] = useState<SendState>("idle")
   const [sendMessage, setSendMessage] = useState("")
   const [sendTimedOut, setSendTimedOut] = useState(false)
   const [sendSlow, setSendSlow] = useState(false)
   const [sendDetailsHidden, setSendDetailsHidden] = useState(false)
   const [nextCheckAt, setNextCheckAt] = useState<number | null>(null)
+  type SendAttempt = PendingRemittance<NonNullable<typeof confirmData>>
+  const [archivedSends, setArchivedSends] = useState<SendAttempt[]>([])
+  const [archiveCheckingKey, setArchiveCheckingKey] = useState<string | null>(null)
+  const archiveCheckingRef = useRef(false)
   const sendInFlightRef = useRef(false)
   const sendStatusRef = useRef<HTMLDivElement>(null)
   const sendRecoveryTimerRef = useRef<number | null>(null)
@@ -165,6 +169,7 @@ export function RemittanceForm() {
   const sendUnresolved = ["submitting", "checking", "uncertain", "in_progress"].includes(sendState)
 
   useEffect(() => {
+    setArchivedSends(loadArchivedSends<NonNullable<typeof confirmData>>())
     const pending = loadPendingRemittance<NonNullable<typeof confirmData>>('send')
     if (pending) {
       sendKeyRef.current = pending.key
@@ -331,6 +336,54 @@ export function RemittanceForm() {
     resetSendForm()
   }
 
+  const startAnotherSend = () => {
+    if (sendInFlightRef.current || !sendUnresolved || !sendKeyRef.current || !confirmData ||
+        sendChecksRef.current < SEND_MAX_AUTO_VERIFICATIONS) return
+    const pending = loadPendingRemittance<NonNullable<typeof confirmData>>('send')
+    const { commission: _commission, ...snapshot } = confirmData
+    const attempt: SendAttempt = { key: sendKeyRef.current, snapshot,
+      startedAt: pending?.key === sendKeyRef.current ? pending.startedAt : Date.now() }
+    const archived = [...loadArchivedSends<NonNullable<typeof confirmData>>().filter(item => item.key !== attempt.key), attempt]
+    if (!saveArchivedSends(archived)) {
+      toast.error('تعذر حفظ مرجع العملية السابقة. انسخ المرجع وحاول مجدداً.')
+      return
+    }
+    setArchivedSends(archived)
+    // Retain the old fingerprint/key mapping. This clears only the active form.
+    sendKeyRef.current = null
+    sendFingerprintRef.current = ''
+    resetSendForm()
+    toast.info('يمكنك بدء حوالة أخرى. العملية السابقة ما زالت محفوظة للمتابعة ولم تُلغَ.')
+  }
+
+  const checkArchivedSend = async (attempt: SendAttempt) => {
+    if (archiveCheckingRef.current) return
+    archiveCheckingRef.current = true
+    setArchiveCheckingKey(attempt.key)
+    try {
+      const response = await apiClient.agentRemittanceVerify('send', attempt.key)
+      const completed = response.success && response.status === 'completed'
+      const failed = (response.status === 'failed' && response.code === 'PROVIDER_REJECTED') ||
+        (response.status === 'cancelled' && response.code === 'PROVIDER_CANCELLED')
+      if (completed || failed) {
+        const remaining = loadArchivedSends<NonNullable<typeof confirmData>>().filter(item => item.key !== attempt.key)
+        if (saveArchivedSends(remaining)) setArchivedSends(remaining)
+        clearSendKey(sendAttemptFingerprint(attempt.snapshot))
+        const reference = pickString(response.data || {}, ['expressid', 'reference', 'transactionId', 'txId']) || attempt.key
+        if (completed) toast.success(`اكتمل الإرسال السابق — المرجع: ${reference}`)
+        else toast.error(response.message || (response.status === 'cancelled' ? 'تم تأكيد إلغاء العملية السابقة.' : 'أكدت الشبكة رفض الإرسال السابق.'))
+      } else {
+        toast.warning(response.manualReview ? 'العملية السابقة تحتاج مراجعة الدعم. احتفظ بمرجعها ولا تُعد إرسالها.'
+          : 'لم تُحسم نتيجة العملية السابقة بعد. بقي مرجعها محفوظاً للمتابعة.')
+      }
+    } catch {
+      toast.error('تعذر متابعة العملية السابقة الآن. بقي مرجعها محفوظاً.')
+    } finally {
+      archiveCheckingRef.current = false
+      setArchiveCheckingKey(null)
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (sendUnresolved) {
@@ -435,6 +488,7 @@ export function RemittanceForm() {
 
   const submitSend = async (confirmDataToSend: typeof confirmData, recoveryCheck = false, automaticCheck = false) => {
     if (!confirmDataToSend || sendInFlightRef.current) return false
+    if (recoveryCheck && !sendKeyRef.current) return false
     if (!recoveryCheck && typeof navigator !== 'undefined' && navigator.onLine === false) {
       setSendState('failed')
       setSendTimedOut(false)
@@ -457,7 +511,7 @@ export function RemittanceForm() {
     setSendState(recoveryCheck ? "checking" : "submitting")
     if (!recoveryCheck) setSendTimedOut(false)
     if (!recoveryCheck) setSendDetailsHidden(false)
-    setSendMessage(recoveryCheck ? "جاري التحقق من نتيجة عملية الإرسال السابقة..." : "جاري إرسال الحوالة...")
+    setSendMessage(recoveryCheck ? "جاري متابعة الطلب الأصلي لدى الخادم..." : "جاري إرسال الحوالة...")
 
     // One idempotency key per send attempt — reused across timeout retries so
     // the upstream reconciles instead of duplicating.
@@ -477,6 +531,7 @@ export function RemittanceForm() {
     }
     const idempotencyKey = sendKeyRef.current
     let scheduleRecovery = false
+    let recoveryDelayMs = 0
     if (!recoveryCheck) {
       sendChecksRef.current = 0
       const { commission: _commission, ...snapshot } = confirmDataToSend
@@ -484,6 +539,7 @@ export function RemittanceForm() {
     }
 
     try {
+      // The backend decides whether to return, inquire, or safely retry the saved request.
       const response = recoveryCheck
         ? await apiClient.agentRemittanceVerify('send', idempotencyKey)
         : await apiClient.agentRemittanceSend(String(confirmDataToSend.distWallet || "unified-network"), {
@@ -501,6 +557,20 @@ export function RemittanceForm() {
         } : {}),
       }, idempotencyKey)
 
+      recoveryDelayMs = Math.max(0, Number(response.retryAfterSeconds) || 0) * 1000
+
+      if (response.code === 'EQUIVALENT_SEND_PENDING' && typeof response.originalIdempotencyKey === 'string') {
+        // A new-key submission was blocked before dispatch. Follow the original.
+        sendKeyRef.current = response.originalIdempotencyKey
+        const { commission: _commission, ...snapshot } = confirmDataToSend
+        savePendingRemittance('send', { key: response.originalIdempotencyKey, snapshot, startedAt: Date.now() })
+        const remaining = loadArchivedSends<NonNullable<typeof confirmData>>().filter(item => item.key !== response.originalIdempotencyKey)
+        if (saveArchivedSends(remaining)) setArchivedSends(remaining)
+        try {
+          sessionStorage.setItem(sendAttemptStorageKey(fingerprint), JSON.stringify({ key: response.originalIdempotencyKey, createdAt: Date.now() }))
+        } catch {}
+      }
+
       if (!recoveryCheck && response.attemptDispatched === false) {
         clearPendingRemittance('send')
         setSendState('failed')
@@ -511,7 +581,10 @@ export function RemittanceForm() {
         return false
       }
 
-      if (response.success && (!recoveryCheck || response.status === 'completed')) {
+      const resultData: Record<string, any> = typeof response.data === 'object' && response.data !== null ? response.data : {}
+      const confirmed = response.status === 'completed' || (!recoveryCheck && response.status !== 'pending' && resultData.status !== 'pending' &&
+        !!pickString(resultData, ['transactionId', 'txId', 'transaction_id', 'operationId', 'operation_id', 'id']))
+      if (response.success && confirmed) {
         clearPendingRemittance('send')
         const resData: Record<string, any> =
           typeof response.data === "object" && response.data !== null ? response.data : {}
@@ -563,7 +636,7 @@ export function RemittanceForm() {
         return true
       }
 
-      if (response.code === "PAYMENT_IN_PROGRESS") {
+      if (response.code === "PAYMENT_IN_PROGRESS" || response.code === 'EQUIVALENT_SEND_PENDING') {
         setSendTimedOut(false)
         if (response.manualReview) sendChecksRef.current = SEND_MAX_AUTO_VERIFICATIONS
         scheduleRecovery = !response.manualReview
@@ -571,28 +644,28 @@ export function RemittanceForm() {
         setSendMessage(response.manualReview ? 'العملية تحتاج مراجعة الدعم لتأكيد نتيجتها. لا تُعد الإرسال.'
           : response.phase === 'preparing'
             ? 'طلب الإرسال الأصلي لا يزال قيد التجهيز. لا تُعد الإرسال؛ تحقق من نتيجته.'
-            : "عملية الإرسال قيد المعالجة. لا تبدأ عملية جديدة؛ تحقق من نتيجة العملية بعد قليل.")
+            : "عملية الإرسال قيد المعالجة. لا تُعد إرسال نفس الحوالة؛ تحقق من نتيجتها بعد قليل.")
         if (!recoveryCheck) toast.warning("الإرسال قيد المعالجة — لا تُعد المحاولة الآن، تحقق من نتيجته بعد قليل")
         return false
       }
       if (response.code === "IDEMPOTENCY_KEY_REUSED") {
-        clearPendingRemittance('send')
         sendChecksRef.current = SEND_MAX_AUTO_VERIFICATIONS
-        setSendState("failed")
+        setSendState("uncertain")
         setSendMessage("المفتاح مرتبط بعملية سابقة. راجع العملية السابقة قبل أي إرسال جديد.")
         return false
       }
-      if (response.code === 'PROVIDER_REJECTED' && response.status === 'failed') {
+      if ((response.code === 'PROVIDER_REJECTED' && response.status === 'failed') ||
+          (response.code === 'PROVIDER_CANCELLED' && response.status === 'cancelled')) {
         clearPendingRemittance('send')
         clearSendKey(fingerprint)
         sendKeyRef.current = null
         sendFingerprintRef.current = ''
         setSendState('failed')
-        setSendMessage(response.message || 'أكدت الشبكة رفض الإرسال السابق.')
+        setSendMessage(response.message || (response.status === 'cancelled' ? 'تم تأكيد إلغاء العملية السابقة.' : 'أكدت الشبكة رفض الإرسال السابق.'))
         setShowDialog(false)
         return false
       }
-      if (recoveryCheck || hasUncertainRemittanceOutcome(response)) {
+      if (recoveryCheck || response.success || hasUncertainRemittanceOutcome(response)) {
         const timedOut = !recoveryCheck && (response.code === 'UPSTREAM_TIMEOUT' || response.code === 'CLIENT_TIMEOUT')
         setSendTimedOut(timedOut)
         if (response.manualReview) sendChecksRef.current = SEND_MAX_AUTO_VERIFICATIONS
@@ -631,7 +704,7 @@ export function RemittanceForm() {
       setIsLoading(false)
       if (recoveryCheck && automaticCheck) sendChecksRef.current++
       if (scheduleRecovery && sendMountedRef.current && sendChecksRef.current < SEND_MAX_AUTO_VERIFICATIONS) {
-        const delay = VERIFICATION_DELAYS_MS[sendChecksRef.current]
+        const delay = Math.max(VERIFICATION_DELAYS_MS[sendChecksRef.current], recoveryDelayMs)
         setNextCheckAt(Date.now() + delay)
         sendRecoveryTimerRef.current = window.setTimeout(() => {
           sendRecoveryTimerRef.current = null
@@ -661,6 +734,24 @@ export function RemittanceForm() {
 
   return (
     <>
+      {archivedSends.length > 0 && <div className="mb-4 space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950">
+        <h3 className="font-semibold">حوالات سابقة لم تُحسم نتيجتها ({archivedSends.length})</h3>
+        <p className="text-sm">يمكنك إرسال حوالة مختلفة. هذه العمليات لم تُلغَ وقد تكون نُفذت لدى الشبكة؛ لا تُعد إرسالها.</p>
+        {archivedSends.map(attempt => <div key={attempt.key} className="space-y-2 rounded border border-amber-200 bg-background p-3">
+          <p className="text-sm font-semibold">{attempt.snapshot.amount.toLocaleString()} {attempt.snapshot.currencyCode} — {attempt.snapshot.receiverName}</p>
+          <p className="break-all text-xs" dir="ltr">Reference: {attempt.key}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={archiveCheckingKey !== null}
+              onClick={() => void checkArchivedSend(attempt)}>
+              {archiveCheckingKey === attempt.key && <Loader2 className="h-4 w-4 animate-spin" />} تحقق الآن
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => {
+              void navigator.clipboard.writeText(attempt.key).then(() => toast.success('تم نسخ المرجع'))
+                .catch(() => toast.error('تعذر نسخ المرجع'))
+            }}>نسخ المرجع</Button>
+          </div>
+        </div>)}
+      </div>}
       {sendState !== "idle" && (
         <Alert
           ref={sendStatusRef}
@@ -705,7 +796,11 @@ export function RemittanceForm() {
               {sendUnresolved && sendKeyRef.current && <p className="break-all text-xs" dir="ltr">Reference: {sendKeyRef.current}</p>}
             </div>
             {sendUnresolved && sendKeyRef.current && (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 sm:max-w-xs">
+              {!isLoading && nextCheckAt === null && sendChecksRef.current >= SEND_MAX_AUTO_VERIFICATIONS && <>
+                <p className="w-full text-xs">بدء حوالة أخرى يفتح النموذج فقط؛ لا يلغي العملية السابقة ولا يحرر مبلغها المحجوز.</p>
+                <Button type="button" size="sm" onClick={startAnotherSend}>بدء حوالة أخرى</Button>
+              </>}
               <Button
                 type="button"
                 size="sm"
@@ -730,6 +825,7 @@ export function RemittanceForm() {
               >
                 نسخ المرجع
               </Button>
+              <p className="w-full text-xs">يتابع الخادم العملية تلقائياً. «تحقق الآن» يرسل المرجع الأصلي فقط؛ الخادم يقرر إجراء الاستعلام أو إعادة المحاولة الآمنة.</p>
               </div>
             )}
           </AlertDescription>}

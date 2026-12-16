@@ -444,8 +444,6 @@ function RemittanceResultStep({
   documentChecked,
   missingImages,
   onCheckDocument,
-  payoutMethod,
-  onPayoutMethodChange,
 }: {
   searchResult: SearchResult
   idNumber: string
@@ -489,26 +487,9 @@ function RemittanceResultStep({
   documentChecked: boolean
   missingImages: { front: boolean; back: boolean }
   onCheckDocument: () => void
-  payoutMethod: 'cash' | 'wallet'
-  onPayoutMethodChange: (value: 'cash' | 'wallet') => void
 }) {
   const networkName = networks.find(n => n.key === searchResult.networkKey)?.name || searchResult.networkKey
   const flow = identityFlow(searchResult.identityStatus, collectMode)
-  const payoutMethodSelector = identityLocked && searchResult.wallet?.status === 'eligible' && (
-    <fieldset disabled={isPaying || paymentBlocked} className="space-y-2 rounded-xl border border-primary/25 bg-primary/5 p-3">
-      <legend className="px-1 text-sm font-bold">طريقة تسليم الحوالة</legend>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <label className={`flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm ${payoutMethod === 'cash' ? 'border-primary bg-background ring-1 ring-primary' : 'bg-background/60'}`}>
-          <input type="radio" name="payoutMethod" checked={payoutMethod === 'cash'} onChange={() => onPayoutMethodChange('cash')} />
-          <Coins className="h-4 w-4 shrink-0" />صرف نقدي عبر الوكيل
-        </label>
-        {searchResult.wallet?.status === 'eligible' && <label className={`flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm ${payoutMethod === 'wallet' ? 'border-primary bg-background ring-1 ring-primary' : 'bg-background/60'}`}>
-          <input type="radio" name="payoutMethod" checked={payoutMethod === 'wallet'} onChange={() => onPayoutMethodChange('wallet')} />
-          <Wallet className="h-4 w-4 shrink-0" /><span>إيداع في محفظة المستلم <span dir="ltr" className="block text-xs text-muted-foreground">{searchResult.wallet.maskedMobile}</span></span>
-        </label>}
-      </div>
-    </fieldset>
-  )
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
@@ -700,7 +681,6 @@ function RemittanceResultStep({
                   </div>
                 </div>
 
-                {payoutMethodSelector}
                 <div className="flex flex-col-reverse gap-3 sm:flex-row">
                   <Button type="button" variant="outline" onClick={onReset} disabled={isPaying || paymentBlocked} className="h-11 sm:w-auto">
                     <RotateCcw className="h-4 w-4" />
@@ -712,7 +692,7 @@ function RemittanceResultStep({
                     className="h-11 flex-1 font-semibold bg-gradient-to-r from-primary to-emerald-600 hover:to-emerald-700"
                   >
                     <Coins className="h-4 w-4" />
-                    {payoutMethod === 'wallet' ? 'متابعة الإيداع في المحفظة' : 'متابعة الصرف النقدي'}
+                    اختيار طريقة الاستلام والمتابعة
                   </Button>
                 </div>
               </form>
@@ -815,7 +795,6 @@ function RemittanceResultStep({
                 </p>
               )}
 
-              {payoutMethodSelector}
               <div className="flex gap-3 mt-5">
                 <Button
                   type="button"
@@ -842,7 +821,7 @@ function RemittanceResultStep({
                   ) : (
                     <div className="flex items-center gap-2">
                       <Coins className="h-4 w-4" />
-                      <span>{identityLocked ? payoutMethod === 'wallet' ? 'متابعة الإيداع في المحفظة' : 'متابعة الصرف النقدي' : 'حفظ الوثيقة والمتابعة'}</span>
+                      <span>{identityLocked ? 'اختيار طريقة الاستلام والمتابعة' : 'حفظ الوثيقة والمتابعة'}</span>
                     </div>
                   )}
                 </Button>
@@ -1026,6 +1005,8 @@ function PayConfirmDialog({
   isPaying,
   onConfirm,
   payoutMethod,
+  onPayoutMethodChange,
+  isWalletLoading,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -1039,7 +1020,9 @@ function PayConfirmDialog({
   backPreview: string | null
   isPaying: boolean
   onConfirm: () => void
-  payoutMethod: 'cash' | 'wallet'
+  payoutMethod: 'cash' | 'wallet' | null
+  onPayoutMethodChange: (value: 'cash' | 'wallet') => void
+  isWalletLoading: boolean
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1047,16 +1030,55 @@ function PayConfirmDialog({
         <DialogHeader className="shrink-0 border-b bg-muted/20 px-5 py-4 pl-12 text-right sm:px-6 sm:pl-12">
           <DialogTitle className="flex items-center gap-2">
             <CheckCircle2 className="h-5 w-5 text-primary" />
-            {payoutMethod === 'wallet' ? 'تأكيد الإيداع في المحفظة' : 'تأكيد الصرف النقدي'}
+            {payoutMethod === 'wallet' ? 'تأكيد الإيداع في المحفظة' : payoutMethod === 'cash' ? 'تأكيد الصرف النقدي' : 'اختر طريقة استلام الحوالة'}
           </DialogTitle>
           <DialogDescription>
-            راجع بيانات الحوالة وهوية المستلم قبل الدفع
+            اختر طريقة الاستلام حسب رغبة المستلم، ثم راجع البيانات وأكد العملية
           </DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
         {searchResult && (
           <div className="space-y-3 text-sm">
+            <fieldset disabled={isPaying || isWalletLoading} className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
+              <legend className="px-1 font-bold">كيف يرغب المستلم باستلام الحوالة؟</legend>
+              {isWalletLoading ? (
+                <p role="status" className="flex items-center gap-2 text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  جاري التحقق من محفظة المستلم...
+                </p>
+              ) : <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-4 ${payoutMethod === 'cash' ? 'border-primary bg-background ring-1 ring-primary' : 'bg-background/60'}`}>
+                    <input type="radio" name="payoutMethod" value="cash" checked={payoutMethod === 'cash'} onChange={() => onPayoutMethodChange('cash')} className="mt-1" />
+                    <Coins className="mt-0.5 h-5 w-5 shrink-0" />
+                    <span>
+                      <span className="block font-bold">صرف نقدي</span>
+                      <span className="text-xs text-muted-foreground">تسليم المبلغ نقداً للمستلم عبر الوكيل</span>
+                    </span>
+                  </label>
+                  {searchResult.wallet?.status === 'eligible' && <label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-4 ${payoutMethod === 'wallet' ? 'border-primary bg-background ring-1 ring-primary' : 'bg-background/60'}`}>
+                    <input type="radio" name="payoutMethod" value="wallet" checked={payoutMethod === 'wallet'} onChange={() => onPayoutMethodChange('wallet')} className="mt-1" />
+                    <Wallet className="mt-0.5 h-5 w-5 shrink-0" />
+                    <span>
+                      <span className="block font-bold">إيداع في محفظة المستلم</span>
+                      <span className="text-xs text-muted-foreground">إضافة مبلغ الحوالة إلى رصيد محفظته</span>
+                      <span dir="ltr" className="block font-mono text-xs">{searchResult.wallet.maskedMobile}</span>
+                    </span>
+                  </label>}
+                </div>
+                {searchResult.wallet?.status !== 'eligible' && (
+                  <p className="text-xs text-muted-foreground">
+                    {searchResult.wallet?.status === 'none'
+                      ? 'لا توجد محفظة للمستلم. الاستلام النقدي متاح.'
+                      : searchResult.wallet?.status === 'existing'
+                        ? 'محفظة المستلم غير مؤهلة للإيداع حالياً. يمكنك اختيار الاستلام النقدي.'
+                        : 'تعذر التحقق من محفظة المستلم. يمكنك اختيار الاستلام النقدي.'}
+                  </p>
+                )}
+                {!payoutMethod && <p className="text-xs font-medium text-primary">حدد رغبة المستلم للمتابعة؛ لن يتم الصرف قبل تأكيد الاختيار.</p>}
+              </>}
+            </fieldset>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="min-w-0 rounded-lg border bg-muted/30 p-3 space-y-1">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-muted-foreground">
@@ -1084,7 +1106,7 @@ function PayConfirmDialog({
             </div>
             <div className="rounded-lg border border-primary/25 bg-primary/5 p-3">
               <p className="text-xs text-muted-foreground">طريقة تسليم الحوالة</p>
-              <p className="mt-1 font-bold">{payoutMethod === 'wallet' ? 'إيداع في محفظة المستلم' : 'صرف نقدي عبر الوكيل'}</p>
+              <p className="mt-1 font-bold">{payoutMethod === 'wallet' ? 'إيداع في محفظة المستلم' : payoutMethod === 'cash' ? 'صرف نقدي عبر الوكيل' : 'لم يتم الاختيار بعد'}</p>
               {payoutMethod === 'wallet' && <p dir="ltr" className="mt-1 text-xs">{searchResult.wallet?.maskedMobile}</p>}
             </div>
             </div>
@@ -1154,7 +1176,7 @@ function PayConfirmDialog({
           <Button
             type="button"
             onClick={() => onConfirm()}
-            disabled={isPaying}
+            disabled={isPaying || isWalletLoading || !payoutMethod}
             className="bg-gradient-to-r from-primary to-emerald-600 hover:to-emerald-700"
           >
             {isPaying ? (
@@ -1163,7 +1185,7 @@ function PayConfirmDialog({
                 <span>{payoutMethod === 'wallet' ? 'جاري الإيداع...' : 'جاري الصرف...'}</span>
               </div>
             ) : (
-              <span>{payoutMethod === 'wallet' ? 'إيداع الحوالة في المحفظة' : 'تأكيد الصرف النقدي'}</span>
+              <span>{payoutMethod === 'wallet' ? 'إيداع الحوالة في المحفظة' : payoutMethod === 'cash' ? 'تأكيد الصرف النقدي' : 'اختر طريقة الاستلام أولاً'}</span>
             )}
           </Button>
         </DialogFooter>
@@ -1473,15 +1495,22 @@ export function RemittanceSearchPay() {
   const recoveryChecksRef = useRef(0)
   const recoveryMountedRef = useRef(true)
   const [payResult, setPayResult] = useState<PayResult | null>(null)
-  const [payoutMethod, setPayoutMethod] = useState<'cash' | 'wallet'>('cash')
+  const [payoutMethod, setPayoutMethod] = useState<'cash' | 'wallet' | null>(null)
+  const [isWalletLoading, setIsWalletLoading] = useState(false)
+  const walletLookupRef = useRef(0)
   const loadRecipientWallet = async (token: string) => {
+    const lookup = ++walletLookupRef.current
+    setIsWalletLoading(true)
+    setPayoutMethod(null)
     let wallet: NonNullable<SearchResult['wallet']> = { status: 'unknown' }
     try {
       const response = await apiClient.agentRecipientWallet(token)
       if (response.success && response.wallet) wallet = response.wallet
     } catch { /* An unavailable lookup must never offer wallet payout or duplicate registration. */ }
+    if (lookup !== walletLookupRef.current) return wallet
     setSearchResult(current => current?.searchToken === token ? { ...current,wallet } : current)
     if (wallet.status !== 'eligible') setPayoutMethod('cash')
+    setIsWalletLoading(false)
     return wallet
   }
   const [paidAt, setPaidAt] = useState<Date>(new Date())
@@ -1556,7 +1585,8 @@ export function RemittanceSearchPay() {
         recoveryKeyRef.current = null
         setPaymentState('idle')
         setPaymentMessage('')
-      } else if (response.status === 'failed' && response.code === 'PROVIDER_REJECTED') {
+      } else if ((response.status === 'failed' && response.code === 'PROVIDER_REJECTED') ||
+                 (response.status === 'cancelled' && response.code === 'PROVIDER_CANCELLED')) {
         clearPendingRemittance('pay')
         clearRejectedPayoutKey(searchResult)
         setIdentityAuth(null)
@@ -1723,9 +1753,11 @@ export function RemittanceSearchPay() {
       toast.warning('تحقق من نتيجة الصرف السابق قبل البحث عن عملية جديدة')
       return
     }
+    walletLookupRef.current++
+    setIsWalletLoading(false)
     setSearchResult(null)
     setPayResult(null)
-    setPayoutMethod('cash')
+    setPayoutMethod(null)
     setIsSearching(true)
 
     try {
@@ -1868,6 +1900,15 @@ export function RemittanceSearchPay() {
     closeConfirmationOnFailure: boolean,
   ) => {
     if (!searchResult || payoutInFlightRef.current) return false
+    if (!payoutMethod || isWalletLoading) {
+      toast.error('اختر طريقة استلام الحوالة حسب رغبة المستلم أولاً')
+      return false
+    }
+    if (payoutMethod === 'wallet' && searchResult.wallet?.status !== 'eligible') {
+      setPayoutMethod(null)
+      toast.error('محفظة المستلم غير متاحة. اختر طريقة الاستلام من جديد.')
+      return false
+    }
 
     payoutInFlightRef.current = true
     setIsPaying(true)
@@ -1925,6 +1966,25 @@ export function RemittanceSearchPay() {
         return false
       }
 
+      if (response.code === 'RECIPIENT_WALLET_UNAVAILABLE') {
+        clearPendingRemittance('pay')
+        recoveryKeyRef.current = null
+        setPaymentState('idle')
+        setPaymentMessage('')
+        if (response.authorizationConsumed !== false) {
+          setIdentityAuth(null)
+          setPayoutMethod(null)
+          setShowConfirmDialog(false)
+          toast.error('تغيرت حالة المحفظة. أعد تأكيد هوية المستلم ثم اختر طريقة الاستلام.')
+        } else {
+          await loadRecipientWallet(searchResult.searchToken)
+          setPayoutMethod(null)
+          setShowConfirmDialog(true)
+          toast.error('محفظة المستلم غير متاحة للإيداع. اختر طريقة الاستلام مجدداً؛ لم يتم صرف الحوالة.')
+        }
+        return false
+      }
+
       if (hasUncertainRemittanceOutcome(response)) {
         if (response.manualReview) recoveryChecksRef.current = MAX_AUTO_VERIFICATIONS
         setPaymentState("uncertain")
@@ -1939,7 +1999,8 @@ export function RemittanceSearchPay() {
 
       setPaymentState("failed")
       clearPendingRemittance('pay')
-      if (response.code === 'PROVIDER_REJECTED' && response.status === 'failed') {
+      if ((response.code === 'PROVIDER_REJECTED' && response.status === 'failed') ||
+          (response.code === 'PROVIDER_CANCELLED' && response.status === 'cancelled')) {
         clearRejectedPayoutKey(searchResult)
         setIdentityAuth(null)
       }
@@ -2089,7 +2150,6 @@ export function RemittanceSearchPay() {
       // Existing/ambiguous: the token was minted by the ID-number confirmation
       // and is already bound to the confirmed identity.
       let auth = identityAuth
-      let eligibleWallet = searchResult.wallet?.status === 'eligible'
       // 1) Identity upload → short-lived payout authorization token.
       //    Skipped entirely when retrying a payout that already uploaded.
       if (!auth && flow?.upload) {
@@ -2128,7 +2188,7 @@ export function RemittanceSearchPay() {
           idempotencyKey: getOrCreatePayoutKey(searchResult),
         }
         setIdentityAuth(auth)
-        eligibleWallet = (await loadRecipientWallet(searchResult.searchToken)).status === 'eligible'
+        await loadRecipientWallet(searchResult.searchToken)
       }
       if (!auth) {
         toast.error("يجب التحقق من هوية المستلم قبل الدفع")
@@ -2137,8 +2197,7 @@ export function RemittanceSearchPay() {
       }
 
       if (prepareOnly === true) {
-        setShowConfirmDialog(!eligibleWallet)
-        if (eligibleWallet) toast.success('تم حفظ الهوية. اختر طريقة تسليم الحوالة ثم تابع للتأكيد.')
+        setShowConfirmDialog(true)
         return
       }
       await submitAuthorizedPayout(auth, true)
@@ -2161,9 +2220,11 @@ export function RemittanceSearchPay() {
       recoveryTimerRef.current = null
     }
     setInputRemittanceId("")
+    walletLookupRef.current++
+    setIsWalletLoading(false)
     setSearchResult(null)
     setPayResult(null)
-    setPayoutMethod('cash')
+    setPayoutMethod(null)
     setIdNumber("")
     setHolderReview(null)
     setHolderReviewed(false)
@@ -2289,8 +2350,6 @@ export function RemittanceSearchPay() {
           documentChecked={documentChecked}
           missingImages={missingImages}
           onCheckDocument={() => void checkDocument()}
-          payoutMethod={payoutMethod}
-          onPayoutMethodChange={setPayoutMethod}
           onCandidateSelect={handleCandidateSelect}
           onConfirmIdNumberChange={setConfirmIdNumber}
           onConfirmIdentity={handleConfirmIdentity}
@@ -2376,6 +2435,8 @@ export function RemittanceSearchPay() {
           isPaying={isPaying}
           onConfirm={() => void handleConfirmPay(false)}
           payoutMethod={payoutMethod}
+          onPayoutMethodChange={setPayoutMethod}
+          isWalletLoading={isWalletLoading}
         />
       </>
     )
