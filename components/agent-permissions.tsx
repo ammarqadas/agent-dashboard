@@ -3,7 +3,7 @@
 import { createContext, useContext } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { canAccessAgentRoute, type AgentPermissions } from "@/lib/agent-permissions"
+import { canAccessAgentRoute, type AgentPermissions, type AgentPermission } from "@/lib/agent-permissions"
 
 const AgentPermissionsContext = createContext<AgentPermissions | null>(null)
 
@@ -13,6 +13,7 @@ export function useAgentAccess() {
   const permissions = useContext(AgentPermissionsContext)
   return {
     ready: permissions !== null,
+    hasPermission: (permission: AgentPermission) => permissions?.[permission] === true,
     canAccess: (path: string) => permissions !== null && canAccessAgentRoute(path, permissions),
   }
 }

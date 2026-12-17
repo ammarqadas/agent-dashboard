@@ -315,6 +315,8 @@ async function handleProxy(
         : PAYOUT_UPSTREAM_TIMEOUT_MS
       : joinedPath === 'agent/remittance/verify'
         ? SEND_UPSTREAM_TIMEOUT_MS
+      : joinedPath === 'agent/remittance/manual-archive/pay'
+        ? PAYOUT_UPSTREAM_TIMEOUT_MS
       : identityUpload
         ? IDENTITY_UPLOAD_UPSTREAM_TIMEOUT_MS
         : UPSTREAM_TIMEOUT_MS
@@ -347,7 +349,7 @@ async function handleProxy(
     const timedOut =
       error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
     const timeoutMessage =
-      joinedPath === 'agent/action/execute-generic'
+      (joinedPath === 'agent/action/execute-generic' || joinedPath === 'agent/remittance/manual-archive/pay')
         ? 'Operation timed out. Its final status is uncertain; verify the original operation before taking further action.'
         : identityUpload
           ? 'Identity upload timed out. Please try again.'

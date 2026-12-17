@@ -641,6 +641,14 @@ class ApiClient {
   }
 
   // Recovery decisions belong to the backend; clients submit only original identity.
+  async agentManualArchivePay(networkKey: string, inputRemittanceId: string, reference: string, idempotencyKey: string) {
+    return this.request<Record<string, any>>('/agent/remittance/manual-archive/pay', {
+      method: 'POST', headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ networkKey, inputRemittanceId, manualIdentityArchive: { reference } }),
+      timeoutMs: EXECUTE_TIMEOUT_MS,
+    })
+  }
+
   async agentRemittanceVerify(operation: 'send' | 'pay', idempotencyKey: string) {
     return this.request<Record<string, any>>('/agent/remittance/verify', {
       method: 'POST',

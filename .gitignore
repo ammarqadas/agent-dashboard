@@ -51,3 +51,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# Keep manual archive payout authorization and recovery checks versioned.
+!/tests/
+!/tests/manual-archive-payout.test.cjs
+!/tests/agent-remittance-permissions.test.cjs
+!/tests/api-offline-send.test.cjs

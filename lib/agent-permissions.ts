@@ -2,6 +2,7 @@ export type AgentPermission =
   | "activateCustomerWallet"
   | "allowSendRemittance"
   | "allowPayRemittance"
+  | "allowManualIdentityArchive"
   | "allowWalletDeposit"
   | "allowBankDeposit"
   | "allowCashoutCode"
@@ -28,5 +29,6 @@ export function canAccessAgentRoute(path: string, permissions: AgentPermissions)
 export function readAgentPermissions(user: unknown): AgentPermissions {
   if (!user || typeof user !== "object") return {}
   const profile = user as Record<string, unknown>
-  return Object.fromEntries(operationRoutes.map(({ permission }) => [permission, profile[permission] === true]))
+  return { ...Object.fromEntries(operationRoutes.map(({ permission }) => [permission, profile[permission] === true])),
+    allowManualIdentityArchive: profile.allowManualIdentityArchive === true }
 }
