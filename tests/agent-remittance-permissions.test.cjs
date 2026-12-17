@@ -52,5 +52,7 @@ test('manual archive proxy exposes only authenticated, rate-limited JSON payout'
   assert.deepEqual(policy.methods, ['POST'])
   assert.equal(policy.body, 'json')
   assert.equal(policy.sensitive, true)
-  assert.equal(matchPolicy(['agent', 'remittance', 'manual-archive', 'search']), null)
+  const search = matchPolicy(['agent', 'remittance', 'manual-archive', 'search'])
+  assert.equal(search.auth, 'agent')
+  assert.deepEqual(search.methods, ['POST'])
 })

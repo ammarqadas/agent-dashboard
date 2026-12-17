@@ -45,6 +45,8 @@ import { toast } from "sonner"
 import { apiClient, type ApiResponse } from "@/lib/api"
 import { payoutNamesMatch } from "@/lib/payout-receiver"
 import { payoutExpiryError } from "@/lib/identity-date"
+import { manualPayoutInputError, payoutRecoverySnapshot } from '@/lib/manual-archive-payout'
+import { useAgentAccess } from '@/components/agent-permissions'
 import { savePendingRemittance, loadPendingRemittance, clearPendingRemittance, hasUncertainRemittanceOutcome, remittanceSessionKey } from "@/lib/pending-remittance"
 import { formatReceiptTimestamp, pickString } from "@/lib/utils"
 import { DateInput, dateInputToISO, isoToDateInput } from "@/components/ui/date-input"
@@ -88,6 +90,7 @@ type IdentityCandidate = {
 }
 
 type SearchResult = {
+  identityEvidenceMode?: 'manual_archive'
   searchToken: string
   reference: string
   networkKey: string
@@ -412,6 +415,7 @@ function IdentityCandidatePicker({
 }
 
 function RemittanceResultStep({
+  manualArchive = false,
   searchResult,
   idNumber,
   idType,
@@ -447,6 +451,7 @@ function RemittanceResultStep({
   missingImages,
   onCheckDocument,
 }: {
+  manualArchive?: boolean
   searchResult: SearchResult
   idNumber: string
   idType: "national" | "passport"
@@ -509,7 +514,7 @@ function RemittanceResultStep({
                   <Badge variant="secondary" className="text-xs bg-emerald-100 text-emerald-700">تأكيد</Badge>
                 </div>
                 <CardDescription>
-                  {flow.upload
+                  {manualArchive ? 'راجع بيانات الحوالة ثم أدخل بيانات هوية المستلم للصرف النقدي بأرشفة يدوية' : flow.upload
                     ? "تأكد من البيانات ثم أدخل هوية المستلم وصورها للدفع"
                     : flow.select
                       ? "تطابق أكثر من هوية مع المستلم — تحقق برقم الهوية ثم أكمل الدفع"
@@ -577,7 +582,18 @@ function RemittanceResultStep({
                 token — the agent reviews it (and picks a candidate when several
                 identities match) then pays. In collectMode for existing/ambiguous
                 decisions the agent may re-collect the images instead. */}
-            {!flow.upload && !flow.blocked ? (
+            {manualArchive ? (
+              <form onSubmit={onPaySubmit} className="space-y-5">
+                <p className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm">تُحفظ صور الهوية في الأرشيف اليدوي باستخدام رقم الحوالة <bdi>{searchResult.reference}</bdi>. لا يلزم رفع صور أو تسجيل الهوية إلكترونياً.</p>
+                <fieldset disabled={isPaying || paymentBlocked} className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-2"><Label htmlFor="manual-id-number">رقم هوية المستلم *</Label><Input id="manual-id-number" value={idNumber} onChange={event => onIdNumberChange(event.target.value)} dir="ltr" autoComplete="off" maxLength={100} required /></div>
+                  <div className="space-y-2"><Label htmlFor="manual-id-type">نوع الوثيقة *</Label><Select value={idType} onValueChange={value => onIdTypeChange(value as 'national' | 'passport')} disabled={isPaying || paymentBlocked}>
+                    <SelectTrigger id="manual-id-type"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="national">بطاقة شخصية</SelectItem><SelectItem value="passport">جواز سفر</SelectItem></SelectContent></Select></div>
+                  <div className="space-y-2"><Label htmlFor="manual-expiry">تاريخ انتهاء الهوية *</Label><DateInput id="manual-expiry" value={expiryDate} onChange={event => onExpiryDateChange(event.target.value)} required />{expiryDate && payoutExpiryError(expiryDate) && <p role="alert" className="text-xs text-destructive">{payoutExpiryError(expiryDate)}</p>}</div>
+                </fieldset>
+                <div className="flex gap-2"><Button type="submit" disabled={isPaying || paymentBlocked || !identityComplete}>متابعة تأكيد الصرف النقدي</Button><Button type="button" variant="outline" onClick={onReset} disabled={isPaying || paymentBlocked}>بحث جديد</Button></div>
+              </form>
+            ) : !flow.upload && !flow.blocked ? (
               <form onSubmit={onPaySubmit} className="space-y-5">
                 {flow.select && (
                   <div className="rounded-xl border border-amber-500/40 bg-amber-50 p-4 flex items-start gap-3">
@@ -891,7 +907,7 @@ function RemittanceResultStep({
                 <div className="flex items-center gap-1.5 mb-1.5">
                   <CreditCard className="h-3.5 w-3.5 text-muted-foreground" />
                   <span className="text-[11px] font-bold tracking-wide text-muted-foreground">هوية المستلم</span>
-                  {!flow.upload && !flow.blocked && (
+                  {!manualArchive && !flow.upload && !flow.blocked && (
                     <Badge className="mr-auto h-5 border-emerald-200 bg-emerald-50 px-1.5 text-[9px] text-emerald-700 hover:bg-emerald-50">
                       {STATUS_BADGES[selectedStatus || ""] || "مسجلة"}
                     </Badge>
@@ -926,7 +942,7 @@ function RemittanceResultStep({
                       <span className="text-xs">{issuePlace}</span>
                     </div>
                     )}
-                    {(canCollectNew || searchResult.identityStatus !== "new") && !identityLocked && (
+                    {!manualArchive && (canCollectNew || searchResult.identityStatus !== "new") && !identityLocked && (
                             <Button
                               type="button"
                               variant="outline"
@@ -1071,7 +1087,7 @@ function PayConfirmDialog({
                 </div>
                 {searchResult.wallet?.status !== 'eligible' && (
                   <p className="text-xs text-muted-foreground">
-                    {searchResult.wallet?.status === 'none'
+                    {searchResult.identityEvidenceMode === 'manual_archive' ? 'صرف نقدي بأرشفة يدوية للهوية؛ رقم الحوالة هو مرجع الأرشيف.' : searchResult.wallet?.status === 'none'
                       ? 'لا توجد محفظة للمستلم. الاستلام النقدي متاح.'
                       : searchResult.wallet?.status === 'existing'
                         ? 'محفظة المستلم غير مؤهلة للإيداع حالياً. يمكنك اختيار الاستلام النقدي.'
@@ -1461,7 +1477,9 @@ function normalizePayResult(data: unknown, searchResult: SearchResult | null): P
   }
 }
 
-export function RemittanceSearchPay() {
+export function RemittanceSearchPay({ manualArchive = false, onLockedChange }: { manualArchive?: boolean; onLockedChange?: (locked: boolean) => void } = {}) {
+  const { hasPermission } = useAgentAccess()
+  const manualAllowed = hasPermission('allowPayRemittance') && hasPermission('allowManualIdentityArchive')
   const [networks, setNetworks] = useState<any[]>([])
   const [selectedNetwork, setSelectedNetwork] = useState("")
   const [inputRemittanceId, setInputRemittanceId] = useState("")
@@ -1559,12 +1577,14 @@ export function RemittanceSearchPay() {
   const flow = searchResult ? identityFlow(searchResult.identityStatus, forceCollect) : null
   const identityLocked = !!identityAuth && payoutNamesMatch(searchResult?.receiverName, identityAuth.document.fullName)
   const paymentUnresolved = ["submitting", "uncertain", "checking", "in_progress"].includes(paymentState)
+  useEffect(() => { onLockedChange?.(paymentUnresolved || isPaying || isSearching) }, [paymentUnresolved, isPaying, isSearching, onLockedChange])
 
   useEffect(() => {
     const pending = loadPendingRemittance<SearchResult>('pay')
     if (pending) {
       recoveryKeyRef.current = pending.key
-      setSearchResult(pending.snapshot)
+      setSearchResult({ ...pending.snapshot, searchToken: pending.snapshot.searchToken || '',
+        identityStatus: pending.snapshot.identityStatus || 'new', candidates: pending.snapshot.candidates || [] })
       setPayoutMethod(pending.snapshot.pendingPayoutMethod || 'cash')
       setPaymentState('uncertain')
       setPaymentMessage('تم استعادة عملية صرف لم تُحسم نتيجتها. تحقق من العملية السابقة قبل أي صرف جديد.')
@@ -1640,7 +1660,7 @@ export function RemittanceSearchPay() {
   const documentChecked = documentCheck?.key === documentKey
   const missingImages = { front: documentCheck?.missing.includes('front') ?? true, back: documentCheck?.missing.includes('back') ?? true }
   const hasRequiredImages = (!missingImages.front || Boolean(identityImages.files.front)) && (!missingImages.back || Boolean(identityImages.files.back))
-  const identityComplete = Boolean(
+  const identityComplete = manualArchive ? manualAllowed && !manualPayoutInputError(idNumber, idType, expiryDate) : Boolean(
     !receiverMismatch && flow &&
       (flow.upload
         ? documentChecked && idNumber.trim() &&
@@ -1796,7 +1816,10 @@ export function RemittanceSearchPay() {
         return
       }
 
-      const response = await apiClient.agentRemittanceSearch(selectedNetwork, inputRemittanceId.trim())
+      if (manualArchive && !manualAllowed) { toast.error('صلاحية الصرف بالأرشفة اليدوية غير متاحة'); return }
+      const response = manualArchive
+        ? await apiClient.agentManualArchiveSearch(selectedNetwork, inputRemittanceId.trim())
+        : await apiClient.agentRemittanceSearch(selectedNetwork, inputRemittanceId.trim())
 
       if (response.success) {
         const d: any = response.data || {}
@@ -1814,6 +1837,7 @@ export function RemittanceSearchPay() {
         setSelectedIdentityId("")
 
         const result: SearchResult = {
+          identityEvidenceMode: manualArchive ? 'manual_archive' : undefined,
           searchToken,
           reference: String(rem.reference || inputRemittanceId.trim()),
           networkKey: String(rem.networkKey || selectedNetwork),
@@ -1824,7 +1848,7 @@ export function RemittanceSearchPay() {
           senderMobile: pickString(rem.sender, ["mobile", "phone", "msisdn"]) || pickString(rem, ["senderMobile", "sender_mobile"]),
           receiverName: rem.receiver?.name ?? rem.receiverName,
           receiverMobile: pickString(rem.receiver, ["mobile", "phone", "msisdn"]) || pickString(rem, ["receiverMobile", "receiver_mobile"]),
-          identityStatus: status,
+          identityStatus: manualArchive ? 'new' : status,
           identityNextAction: dec.nextAction,
           canCollectNew: Boolean(dec.canCollectNew),
           boundDocType: dec.boundDocType,
@@ -1834,6 +1858,10 @@ export function RemittanceSearchPay() {
         setSearchResult(result)
         setForceCollect(true)
         setDocumentCheck(null)
+        if (manualArchive) {
+          setIdNumber(''); setIdType('national'); setExpiryDate(''); setIssueDate(''); setIssuePlace('')
+          identityImages.reset(); setPayoutMethod('cash')
+        }
 
         // Existing / ambiguous: the identity is on file but the payout token is
         // NOT issued here — the agent must confirm the receiver's full ID
@@ -1903,12 +1931,15 @@ export function RemittanceSearchPay() {
   }
 
   const submitAuthorizedPayout = async (
-    auth: IdentityAuthorization,
+    auth: IdentityAuthorization | null,
     closeConfirmationOnFailure: boolean,
   ) => {
     if (!searchResult || payoutInFlightRef.current) return false
-    if (!payoutNamesMatch(searchResult.receiverName, auth.document.fullName)) {
-      blockReceiverMismatch(auth.document.fullName)
+    if (manualArchive) {
+      const error = manualPayoutInputError(idNumber, idType, expiryDate)
+      if (!manualAllowed || error) { toast.error(error || 'صلاحية الصرف بالأرشفة اليدوية غير متاحة'); return false }
+    } else if (!auth || !payoutNamesMatch(searchResult.receiverName, auth.document.fullName)) {
+      if (auth) blockReceiverMismatch(auth.document.fullName)
       return false
     }
     if (!payoutMethod || isWalletLoading) {
@@ -1925,27 +1956,28 @@ export function RemittanceSearchPay() {
     setIsPaying(true)
     setPaymentState("submitting")
     setPaymentMessage("جاري تنفيذ عملية الدفع...")
-    recoveryKeyRef.current = auth.idempotencyKey
+    const payoutKey = manualArchive ? getOrCreatePayoutKey(searchResult) : auth!.idempotencyKey
+    recoveryKeyRef.current = payoutKey
     // Keep display data only; search/identity authorization tokens stay in memory.
-    savePendingRemittance('pay', { key: auth.idempotencyKey, startedAt: Date.now(), snapshot: {
-      searchToken: '', reference: searchResult.reference, networkKey: searchResult.networkKey,
-      amount: searchResult.amount, currencyCode: searchResult.currencyCode,
-      senderName: searchResult.senderName, senderMobile: searchResult.senderMobile,
-      receiverName: searchResult.receiverName, receiverMobile: searchResult.receiverMobile,
-      identityStatus: 'existing' as const, candidates: [],
-      pendingPayoutMethod: payoutMethod,
-    } })
+    savePendingRemittance('pay', { key: payoutKey, startedAt: Date.now(), snapshot: payoutRecoverySnapshot(searchResult, payoutMethod, manualArchive) })
+    if (manualArchive && loadPendingRemittance('pay')?.key !== payoutKey) {
+      payoutInFlightRef.current = false; setIsPaying(false); setPaymentState('idle'); recoveryKeyRef.current = null
+      setPaymentMessage('تعذر حفظ مرجع العملية في المتصفح. لم يتم إرسال طلب الصرف.'); return false
+    }
     try {
-      const response = await apiClient.agentRemittancePay(
+      const response = manualArchive
+        ? await apiClient.agentManualArchivePay(searchResult.networkKey, { searchToken: searchResult.searchToken,
+          inputRemittanceId: searchResult.reference, idNumber: idNumber.trim(), type: idType, expiryDate: dateInputToISO(expiryDate) }, payoutKey)
+        : await apiClient.agentRemittancePay(
         searchResult.networkKey,
         {
           searchToken: searchResult.searchToken,
           inputRemittanceId: searchResult.reference,
-          identityAuthorizationToken: auth.token,
-          identityId: auth.identityId,
+          identityAuthorizationToken: auth!.token,
+          identityId: auth!.identityId,
           payoutMethod,
         },
-        auth.idempotencyKey
+        payoutKey
       )
 
       if (handleReceiverMismatch(response)) {
@@ -2336,6 +2368,7 @@ export function RemittanceSearchPay() {
         )}
 
         <RemittanceResultStep
+          manualArchive={manualArchive}
           searchResult={searchResult}
           idNumber={idNumber}
           idType={idType}
@@ -2375,7 +2408,10 @@ export function RemittanceSearchPay() {
           onExpiryDateChange={setExpiryDate}
           imageFiles={identityImages.files}
           onImageChange={identityImages.set}
-          onPaySubmit={handlePaySubmit}
+          onPaySubmit={manualArchive ? event => {
+            event.preventDefault()
+            if (identityComplete && !paymentUnresolved && !isPaying) { setPayoutMethod('cash'); setShowConfirmDialog(true) }
+          } : handlePaySubmit}
           onReset={handleReset}
         />
 
@@ -2409,7 +2445,7 @@ export function RemittanceSearchPay() {
         </Dialog>
 
         <PayConfirmDialog
-          open={showConfirmDialog && identityLocked && !receiverMismatch}
+          open={showConfirmDialog && (manualArchive ? identityComplete : identityLocked && !receiverMismatch)}
           onOpenChange={(open) => {
             if (!open && isPaying) return
             setShowConfirmDialog(open)
@@ -2423,7 +2459,7 @@ export function RemittanceSearchPay() {
           frontPreview={frontPreview}
           backPreview={backPreview}
           isPaying={isPaying}
-          onConfirm={() => void handleConfirmPay(false)}
+          onConfirm={() => manualArchive ? void submitAuthorizedPayout(null, true) : void handleConfirmPay(false)}
           payoutMethod={payoutMethod}
           onPayoutMethodChange={setPayoutMethod}
           isWalletLoading={isWalletLoading}

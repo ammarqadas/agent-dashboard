@@ -1,21 +1,19 @@
-import { loadPendingRemittance, savePendingRemittance } from './pending-remittance'
+import { payoutExpiryError } from './identity-date'
 
-export type ManualPayoutSnapshot = {
-  identityEvidenceMode: 'manual_archive'
-  networkKey: string
-  reference: string
-  archiveReference: string
+export function manualPayoutInputError(idNumber: string, type: string, expiryDate: string): string | null {
+  if (!idNumber.trim() || idNumber.trim().length > 100 || /[\x00-\x1f\x7f]/.test(idNumber.trim())) return 'أدخل رقم هوية صحيحاً'
+  if (!['national', 'passport'].includes(type)) return 'اختر نوع الوثيقة'
+  if (!expiryDate) return 'أدخل تاريخ انتهاء الهوية'
+  return payoutExpiryError(expiryDate)
 }
 
-export function manualPayoutInputError(network: string, remittance: string, archive: string): string | null {
-  if (!network) return 'اختر شبكة حوالات محلية'
-  if (!remittance.trim() || remittance.trim().length > 128) return 'أدخل رقم حوالة صحيحاً'
-  if (!archive.trim() || archive.trim().length > 200 || /[\x00-\x1f\x7f]/.test(archive.trim())) return 'أدخل مرجع الأرشيف اليدوي (حتى 200 حرف)'
-  return null
-}
-
-/** Persist only the original request references, never receiver identity details. */
-export function retainManualPayout(key: string, snapshot: ManualPayoutSnapshot): boolean {
-  savePendingRemittance('pay', { key, startedAt: Date.now(), snapshot })
-  return loadPendingRemittance<ManualPayoutSnapshot>('pay')?.key === key
+/** Explicit display-only projection; ID metadata and bearer search tokens stay in memory. */
+export function payoutRecoverySnapshot(result: { reference: string; networkKey: string; amount?: number; currencyCode?: string;
+  senderName?: string; senderMobile?: string; receiverName?: string; receiverMobile?: string },
+  payoutMethod: 'cash' | 'wallet', manualArchive: boolean) {
+  return { identityEvidenceMode: manualArchive ? 'manual_archive' as const : undefined,
+    searchToken: '', reference: result.reference, networkKey: result.networkKey,
+    amount: result.amount, currencyCode: result.currencyCode, senderName: result.senderName, senderMobile: result.senderMobile,
+    receiverName: result.receiverName, receiverMobile: result.receiverMobile,
+    identityStatus: 'existing' as const, candidates: [], pendingPayoutMethod: payoutMethod }
 }

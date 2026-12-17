@@ -597,6 +597,12 @@ class ApiClient {
     return this.request('/agent/remittance/identity/upload',{ method: 'POST', body: form, headers: {}, redirectOnUnauthorized: false })
   }
 
+  async agentManualArchiveSearch(networkKey: string, remittanceId: string) {
+    return this.request('/agent/remittance/manual-archive/search', {
+      method: 'POST', body: JSON.stringify({ networkKey, inputRemittanceId: remittanceId }),
+    })
+  }
+
   // Identity confirmation — POST /agent/remittance/identity/confirm
   // The agent reads the receiver's full ID number off their physical card; the
   // backend compares it against the on-file document(s) and — on a match —
@@ -641,10 +647,11 @@ class ApiClient {
   }
 
   // Recovery decisions belong to the backend; clients submit only original identity.
-  async agentManualArchivePay(networkKey: string, inputRemittanceId: string, reference: string, idempotencyKey: string) {
+  async agentManualArchivePay(networkKey: string, payload: { searchToken: string; inputRemittanceId: string;
+    idNumber: string; type: 'national' | 'passport'; expiryDate: string }, idempotencyKey: string) {
     return this.request<Record<string, any>>('/agent/remittance/manual-archive/pay', {
       method: 'POST', headers: { 'Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ networkKey, inputRemittanceId, manualIdentityArchive: { reference } }),
+      body: JSON.stringify({ networkKey, ...payload, payoutMethod: 'cash' }),
       timeoutMs: EXECUTE_TIMEOUT_MS,
     })
   }

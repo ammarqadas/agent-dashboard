@@ -13,16 +13,21 @@ helper._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
 }).outputText, file)
 const { apiClient } = helper.exports
 
-test('manual archive payout calls only the dedicated endpoint with references and the original key', async t => {
+test('manual archive uses search then pay with ID metadata and no identity upload requests', async t => {
   const calls = []
   network(t, true, async (url, options) => {
     calls.push({ url, body: JSON.parse(options.body), key: options.headers.get('Idempotency-Key') })
     return new Response(JSON.stringify({ success: true, data: { txId: 42 } }), { headers: { 'Content-Type': 'application/json' } })
   })
-  const result = await apiClient.agentManualArchivePay('local', '00123', 'FILE/42', 'original-manual-key')
+   await apiClient.agentManualArchiveSearch('any-network', '00123')
+   const result = await apiClient.agentManualArchivePay('any-network', { inputRemittanceId: '00123', searchToken: 'search-token',
+     idNumber: '00123456', type: 'national', expiryDate: '2030-06-15' }, 'original-manual-key')
   assert.equal(result.success, true)
-  assert.deepEqual(calls, [{ url: '/api/proxy/agent/remittance/manual-archive/pay', key: 'original-manual-key',
-    body: { networkKey: 'local', inputRemittanceId: '00123', manualIdentityArchive: { reference: 'FILE/42' } } }])
+   assert.deepEqual(calls, [{ url: '/api/proxy/agent/remittance/manual-archive/search', key: null,
+     body: { networkKey: 'any-network', inputRemittanceId: '00123' } },
+     { url: '/api/proxy/agent/remittance/manual-archive/pay', key: 'original-manual-key',
+     body: { networkKey: 'any-network', inputRemittanceId: '00123', searchToken: 'search-token',
+       idNumber: '00123456', type: 'national', expiryDate: '2030-06-15', payoutMethod: 'cash' } }])
 })
 const payload = { senderName: 'Sender', senderMobile: '777123456', receiverName: 'Receiver',
   receiverMobile: '777654321', amount: 4000, currency: 'YER' }
