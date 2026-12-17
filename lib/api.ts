@@ -272,6 +272,10 @@ class ApiClient {
 
   // ---- Agent authentication ----
 
+  async getAgentPermissions() {
+    return this.request('/agent/permissions', { redirectOnUnauthorized: false })
+  }
+
   async agentLogin(email: string, password: string) {
     const response = await this.request<{ user?: any }>('/agent/login', {
       method: 'POST',
@@ -583,11 +587,10 @@ class ApiClient {
   }
 
   async agentRemittanceIdentityLookup(searchToken: string, type: 'national' | 'passport', idNumber: string,
-    confirmation?: { documentId: string; documentVersion: number; confirmHolder?: boolean }) {
+    confirmation?: { documentId: string; documentVersion: number }) {
     const form = new FormData()
     for (const [key,value] of Object.entries({ searchToken,type,idNumber,lookupOnly: 'true' })) form.set(key,value)
     if (confirmation) {
-      if (confirmation.confirmHolder) form.set('confirmHolder','true')
       form.set('documentId',confirmation.documentId)
       form.set('documentVersion',String(confirmation.documentVersion))
     }

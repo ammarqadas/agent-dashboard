@@ -37,30 +37,61 @@ export default function DashboardLayout({
   const [agentName, setAgentName] = useState<string>("")
   const [sheetOpen, setSheetOpen] = useState(false)
   const [permissions, setPermissions] = useState<AgentPermissions | null>(null)
+  const [permissionError, setPermissionError] = useState(false)
+  const [permissionRefresh, setPermissionRefresh] = useState(0)
 
   useEffect(() => {
     let cancelled = false
-    // Server-readable session check (defense-in-depth; middleware also gates
-    // this route). HttpOnly cookie cannot be inspected from JS.
-    apiClient.getSession().then((session) => {
-      if (cancelled) return
-      if (!session.authenticated) {
-        router.replace("/")
-        return
-      }
+    let refreshing = false
+    const refreshPermissions = async () => {
+      if (refreshing) return
+      refreshing = true
       try {
-        const agentUser = JSON.parse(sessionStorage.getItem("agentUser") || "{}")
-        setAgentName(agentUser.name || "وكيل")
-        setPermissions(readAgentPermissions(agentUser))
+        const session = await apiClient.getSession()
+        if (cancelled) return
+        if (!session.authenticated) {
+          setPermissions({})
+          router.replace('/')
+          return
+        }
+        const response = await apiClient.getAgentPermissions()
+        if (cancelled) return
+        if (response.httpStatus === 401 || response.httpStatus === 403) {
+          setPermissions({})
+          await apiClient.logout()
+          if (!cancelled) router.replace('/')
+          return
+        }
+        const profile = response.user
+        if (!response.success || !profile?.id) throw new Error('Permissions unavailable')
+        setAgentName(profile.name || 'وكيل')
+        setPermissions(readAgentPermissions(profile))
+        setPermissionError(false)
+        // Keep other login metadata (network choices, account display) only for this agent.
+        try {
+          const stored = JSON.parse(sessionStorage.getItem('agentUser') || '{}')
+          sessionStorage.setItem('agentUser', JSON.stringify(String(stored?.id) === String(profile.id)
+            ? { ...stored, ...profile } : profile))
+        } catch { /* Server permissions remain authoritative if browser storage is unavailable. */ }
       } catch {
-        setAgentName("وكيل")
-        setPermissions({})
+        if (cancelled) return
+        setPermissionError(true)
+        setPermissions(current => current ?? {})
+      } finally {
+        refreshing = false
       }
-    })
+    }
+    const onFocus = () => { void refreshPermissions() }
+    const onVisibility = () => { if (document.visibilityState === 'visible') void refreshPermissions() }
+    void refreshPermissions()
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       cancelled = true
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [router])
+  }, [router, pathname, permissionRefresh])
 
   const handleLogout = async () => {
     await apiClient.logout()
@@ -133,6 +164,10 @@ export default function DashboardLayout({
           {/* Main content area */}
           <main className="flex-1 py-4 px-2 md:py-6 md:px-3 lg:py-8 lg:px-4 print:p-0">
             <div className="mx-auto max-w-full">
+              {permissionError && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3 text-sm">
+                <p>تعذر تحديث صلاحيات الحساب من الخادم. تحقق من الاتصال وأعد المحاولة.</p>
+                <Button type="button" size="sm" variant="outline" onClick={() => setPermissionRefresh(value => value + 1)}>تحديث الصلاحيات</Button>
+              </div>}
               <AgentPageAccess>{children}</AgentPageAccess>
             </div>
           </main>

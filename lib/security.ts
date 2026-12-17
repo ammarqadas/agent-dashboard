@@ -202,6 +202,7 @@ export type RoutePolicy = {
 
 // Exact allowlist of upstream endpoints exposed through the proxy.
 export const API_POLICY: RoutePolicy[] = [
+  { pattern: ['agent', 'permissions'], methods: ['GET'], auth: 'agent' },
   { pattern: ['agent', 'login'], methods: ['POST'], auth: 'public', body: 'json', isLogin: true },
   { pattern: ['agent', 'change-password'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
   { pattern: ['agent', 'create-wallet'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
@@ -225,7 +226,7 @@ export const API_POLICY: RoutePolicy[] = [
   { pattern: ['agent', 'remittance', ':id', 'wallet-registration'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
   { pattern: ['agent', 'remittance', 'identity', 'upload'], methods: ['POST'], auth: 'agent', body: 'multipart', sensitive: true },
   { pattern: ['agent', 'remittance', 'identity', 'confirm'], methods: ['POST'], auth: 'agent', body: 'json', sensitive: true },
-  { pattern: ['agent', 'remittance', 'identity', 'document-image'], methods: ['GET'], auth: 'agent', query: ['searchToken', 'slot', 'variant', 'v'] },
+  { pattern: ['agent', 'remittance', 'identity', 'document-image'], methods: ['GET'], auth: 'agent', query: ['searchToken', 'documentId', 'slot', 'variant', 'v'] },
   { pattern: ['agent', 'transactions'], methods: ['GET'], auth: 'agent', query: ['page', 'limit', 'sort', 'currencyId', 'from', 'to', 'operation'] },
   { pattern: ['agent', 'dist-wallets'], methods: ['GET'], auth: 'agent' },
   { pattern: ['agent', 'wallets', ':id'], methods: ['GET'], auth: 'agent', query: ['depth'] },

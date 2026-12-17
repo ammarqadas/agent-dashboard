@@ -42,9 +42,10 @@ import {
   Wallet,
 } from "lucide-react"
 import { toast } from "sonner"
-import { apiClient } from "@/lib/api"
+import { apiClient, type ApiResponse } from "@/lib/api"
+import { payoutNamesMatch } from "@/lib/payout-receiver"
 import { payoutExpiryError } from "@/lib/identity-date"
-import { savePendingRemittance, loadPendingRemittance, clearPendingRemittance, hasUncertainRemittanceOutcome, remittanceSessionKey, VERIFICATION_DELAY_MS, MAX_AUTO_VERIFICATIONS } from "@/lib/pending-remittance"
+import { savePendingRemittance, loadPendingRemittance, clearPendingRemittance, hasUncertainRemittanceOutcome, remittanceSessionKey } from "@/lib/pending-remittance"
 import { formatReceiptTimestamp, pickString } from "@/lib/utils"
 import { DateInput, dateInputToISO, isoToDateInput } from "@/components/ui/date-input"
 import { SharePdfButton } from "@/components/receipt/share-pdf-button"
@@ -123,6 +124,7 @@ type IdentityAuthorization = {
   token: string
   identityId: string
   idempotencyKey: string
+  document: IdentityPreview
 }
 
 type PaymentState = "idle" | "submitting" | "checking" | "uncertain" | "in_progress" | "failed"
@@ -1466,6 +1468,8 @@ export function RemittanceSearchPay() {
 
   const [isSearching, setIsSearching] = useState(false)
   const [searchResult, setSearchResult] = useState<SearchResult | null>(null)
+  const activeSearchTokenRef = useRef<string | null>(null)
+  activeSearchTokenRef.current = searchResult?.searchToken || null
 
   const [idNumber, setIdNumber] = useState("")
   const [idType, setIdType] = useState<"national" | "passport">("national")
@@ -1490,10 +1494,7 @@ export function RemittanceSearchPay() {
   const [paymentMessage, setPaymentMessage] = useState("")
   const payoutInFlightRef = useRef(false)
   const authorizationInFlightRef = useRef(false)
-  const recoveryTimerRef = useRef<number | null>(null)
   const recoveryKeyRef = useRef<string | null>(null)
-  const recoveryChecksRef = useRef(0)
-  const recoveryMountedRef = useRef(true)
   const [payResult, setPayResult] = useState<PayResult | null>(null)
   const [payoutMethod, setPayoutMethod] = useState<'cash' | 'wallet' | null>(null)
   const [isWalletLoading, setIsWalletLoading] = useState(false)
@@ -1505,9 +1506,11 @@ export function RemittanceSearchPay() {
     let wallet: NonNullable<SearchResult['wallet']> = { status: 'unknown' }
     try {
       const response = await apiClient.agentRecipientWallet(token)
+      if (lookup !== walletLookupRef.current) return null
+      if (handleReceiverMismatch(response)) return null
       if (response.success && response.wallet) wallet = response.wallet
     } catch { /* An unavailable lookup must never offer wallet payout or duplicate registration. */ }
-    if (lookup !== walletLookupRef.current) return wallet
+    if (lookup !== walletLookupRef.current) return null
     setSearchResult(current => current?.searchToken === token ? { ...current,wallet } : current)
     if (wallet.status !== 'eligible') setPayoutMethod('cash')
     setIsWalletLoading(false)
@@ -1529,11 +1532,13 @@ export function RemittanceSearchPay() {
   // receiver's images (server allows unless the bound doc is verified).
   const [forceCollect, setForceCollect] = useState(false)
   const [documentCheck, setDocumentCheck] = useState<{ key: string; missing: string[] } | null>(null)
-  const [holderReview, setHolderReview] = useState<{
-    key: string; documentId: string; documentVersion: number; holderName: string; receiverName: string;
-    previews: { front: string | null; back: string | null }
-  } | null>(null)
-  const [holderReviewed, setHolderReviewed] = useState(false)
+  const [receiverMismatch, setReceiverMismatch] = useState<{ holderName: string; receiverName: string } | null>(null)
+  const receiverMismatchRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!receiverMismatch) return
+    receiverMismatchRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    receiverMismatchRef.current?.focus({ preventScroll: true })
+  }, [receiverMismatch])
   const [documentChoices, setDocumentChoices] = useState<{ key: string; candidates: PayoutDocumentChoice[] } | null>(null)
   const [documentChoiceId, setDocumentChoiceId] = useState('')
   const [payoutDocumentChoice, setPayoutDocumentChoice] = useState<{ key: string; documentId: string; documentVersion: number } | null>(null)
@@ -1552,7 +1557,7 @@ export function RemittanceSearchPay() {
     : ""
 
   const flow = searchResult ? identityFlow(searchResult.identityStatus, forceCollect) : null
-  const identityLocked = !!identityAuth
+  const identityLocked = !!identityAuth && payoutNamesMatch(searchResult?.receiverName, identityAuth.document.fullName)
   const paymentUnresolved = ["submitting", "uncertain", "checking", "in_progress"].includes(paymentState)
 
   useEffect(() => {
@@ -1566,16 +1571,12 @@ export function RemittanceSearchPay() {
     }
   }, [])
 
-  const verifyPayout = async (automaticCheck = false) => {
+  const verifyPayout = async () => {
     if (!recoveryKeyRef.current || !searchResult || payoutInFlightRef.current) return
-    if (recoveryTimerRef.current !== null) window.clearTimeout(recoveryTimerRef.current)
-    recoveryTimerRef.current = null
-    if (!automaticCheck) recoveryChecksRef.current = MAX_AUTO_VERIFICATIONS
     payoutInFlightRef.current = true
     setIsPaying(true)
     setPaymentState('checking')
-    setPaymentMessage('جارٍ التحقق لدى الشبكة من عملية الصرف السابقة، دون إعادة الصرف...')
-    let pollAgain = false
+    setPaymentMessage('جارٍ متابعة حالة عملية الصرف الأصلية لدى الخادم، دون إعادة الصرف...')
     try {
       const response = await apiClient.agentRemittanceVerify('pay', recoveryKeyRef.current)
       if (response.success && response.status === 'completed') {
@@ -1598,25 +1599,16 @@ export function RemittanceSearchPay() {
         setPaymentMessage(response.code === 'VERIFICATION_CONTEXT_MISSING'
           ? 'تعذر تحديد مرجع طلب الصرف السابق. العملية معلقة وتحتاج مراجعة الدعم.'
           : response.manualReview ? 'العملية تحتاج مراجعة الدعم لتأكيد نتيجتها. لا تُعد الصرف.'
-          : response.phase === 'preparing' ? 'طلب الصرف الأصلي لا يزال قيد التجهيز. نواصل التحقق؛ لا تُعد الصرف.'
+          : response.phase === 'preparing' ? 'طلب الصرف الأصلي لا يزال قيد التجهيز. لا تُعد الصرف.'
           : response.providerSucceeded ? 'تم الصرف لدى الشبكة، وجارٍ إكمال تسجيل العملية محاسبياً. لا تُعد الصرف.'
           : 'نتيجة الصرف لم تُحسم بعد. لا تُعد الصرف؛ يمكنك التحقق من العملية مرة أخرى.')
-        pollAgain = !response.manualReview && response.code !== 'VERIFICATION_CONTEXT_MISSING' && response.httpStatus !== 401 && response.httpStatus !== 403
       }
     } catch {
       setPaymentState('uncertain')
       setPaymentMessage('تعذر الاتصال للتحقق. قد تكون الحوالة صُرفت؛ لا تُعد الصرف.')
-      pollAgain = true
     } finally {
       payoutInFlightRef.current = false
       setIsPaying(false)
-      if (automaticCheck) recoveryChecksRef.current++
-      if (pollAgain && automaticCheck && recoveryMountedRef.current && recoveryChecksRef.current < MAX_AUTO_VERIFICATIONS) {
-        recoveryTimerRef.current = window.setTimeout(() => {
-          recoveryTimerRef.current = null
-          void verifyPayout(true)
-        }, VERIFICATION_DELAY_MS)
-      }
     }
   }
 
@@ -1649,12 +1641,12 @@ export function RemittanceSearchPay() {
   const missingImages = { front: documentCheck?.missing.includes('front') ?? true, back: documentCheck?.missing.includes('back') ?? true }
   const hasRequiredImages = (!missingImages.front || Boolean(identityImages.files.front)) && (!missingImages.back || Boolean(identityImages.files.back))
   const identityComplete = Boolean(
-    flow &&
+    !receiverMismatch && flow &&
       (flow.upload
         ? documentChecked && idNumber.trim() &&
            expiryDate && !payoutExpiryError(expiryDate) &&
           hasRequiredImages
-        : identityAuth)
+        : identityLocked)
   )
 
   useEffect(() => {
@@ -1667,14 +1659,6 @@ export function RemittanceSearchPay() {
     window.addEventListener("beforeunload", warnBeforeLeave)
     return () => window.removeEventListener("beforeunload", warnBeforeLeave)
   }, [paymentState])
-
-  useEffect(() => {
-    recoveryMountedRef.current = true
-    return () => {
-      recoveryMountedRef.current = false
-      if (recoveryTimerRef.current !== null) window.clearTimeout(recoveryTimerRef.current)
-    }
-  }, [])
 
   useEffect(() => {
     const fetchNetworks = async () => {
@@ -1702,16 +1686,15 @@ export function RemittanceSearchPay() {
 
   // Existing-identity payouts have no local uploads: the stored document images
   // are served through the cookie-authenticated proxy so the printed receipt
-  // isn't blank. The proxy resolves the document from the search workflow, so
-  // the same URL follows whichever candidate is currently authorized — `version`
-  // only defeats the browser cache after a re-selection.
+  // isn't blank. Bind the URL to the exact confirmed document so a later
+  // workflow selection cannot silently substitute another person's images.
   const storedPreviews = (
     searchToken: string,
     doc: IdentityDocument | undefined,
   ): { front: string | null; back: string | null } => {
     const imageBase = `/api/proxy/agent/remittance/identity/document-image?searchToken=${encodeURIComponent(
       searchToken,
-    )}&v=${Date.now()}`
+    )}&documentId=${encodeURIComponent(doc?.documentId || '')}&v=${Date.now()}`
     return {
       front: doc?.hasFrontImage ? `${imageBase}&slot=front` : null,
       back: doc?.hasBackImage ? `${imageBase}&slot=back` : null,
@@ -1722,19 +1705,60 @@ export function RemittanceSearchPay() {
     if (!searchResult) return false
     if (data.outcome === 'document_selection_required') {
       if (!data.candidates?.length) throw new Error('Missing document choices')
-      setIdentityAuth(null); setDocumentCheck(null); setHolderReview(null); setHolderReviewed(false)
+      setIdentityAuth(null); setDocumentCheck(null); setReceiverMismatch(null)
       setPayoutDocumentChoice(null); setDocumentChoiceId('')
       setDocumentChoices({ key: documentKey,candidates: data.candidates })
       return true
     }
     if (data.outcome === 'holder_confirmation_required') {
-      if (!data.documentId || data.documentVersion === undefined || !data.holderName || !data.receiverName) throw new Error('Missing holder review data')
-      setIdentityAuth(null); setDocumentCheck(null); setDocumentChoices(null); setDocumentChoiceId(''); setHolderReviewed(false)
-      setHolderReview({ key: documentKey,documentId: data.documentId,documentVersion: data.documentVersion,
-        holderName: data.holderName,receiverName: data.receiverName,previews: storedPreviews(searchResult.searchToken,data) })
+      blockReceiverMismatch(data.holderName, data.receiverName)
       return true
     }
     return false
+  }
+
+  const blockReceiverMismatch = (holderName?: string, receiverName?: string) => {
+    setReceiverMismatch({ holderName: holderName || 'غير متوفر', receiverName: receiverName || searchResult?.receiverName || 'غير متوفر' })
+    setIdentityAuth(null)
+    walletLookupRef.current++
+    setIsWalletLoading(false)
+    setPayoutMethod(null)
+    setShowConfirmDialog(false)
+    setDocumentCheck(null)
+    setDocumentChoices(null)
+    setPayoutDocumentChoice(null)
+    setSelectedIdentityId('')
+    setStoredDocPreviews({ front: null, back: null })
+    identityImages.reset()
+    setSearchResult(current => current ? { ...current, wallet: undefined, identity: undefined, candidates: [] } : current)
+  }
+
+  const handleReceiverMismatch = (response: ApiResponse) => {
+    if (response.code !== 'PAYOUT_RECEIVER_MISMATCH') return false
+    blockReceiverMismatch(response.details?.holderName, response.details?.receiverName)
+    return true
+  }
+
+  const acceptAuthorizedIdentity = (data: { identityAuthorizationToken?: string; identityId?: string; documentId?: string; document?: IdentityPreview }): IdentityAuthorization | null => {
+    if (!searchResult || activeSearchTokenRef.current !== searchResult.searchToken) return null
+    if (!data.identityAuthorizationToken || !data.identityId || !data.document?.fullName || !data.documentId || data.document.documentId !== data.documentId) {
+      throw new Error('تعذر استعادة بيانات الوثيقة المؤكدة. أعد التحقق من الهوية.')
+    }
+    if (!payoutNamesMatch(searchResult.receiverName, data.document.fullName)) {
+      blockReceiverMismatch(data.document.fullName)
+      return null
+    }
+    const auth = { token: data.identityAuthorizationToken, identityId: data.identityId, document: data.document, idempotencyKey: getOrCreatePayoutKey(searchResult) }
+    setReceiverMismatch(null)
+    setIdentityAuth(auth)
+    setSearchResult(current => current?.searchToken === searchResult.searchToken
+      ? { ...current, identityStatus: 'existing', identity: data.document, candidates: [], canCollectNew: true } : current)
+    setSelectedIdentityId('')
+    setForceCollect(false)
+    identityImages.reset()
+    setStoredDocPreviews(storedPreviews(searchResult.searchToken, data.document))
+    applyIdentityPreview(data.document)
+    return auth
   }
 
   // Fill the identity form fields from a stored document (existing/ambiguous
@@ -1852,6 +1876,8 @@ export function RemittanceSearchPay() {
         candidateDocument(selectedCandidate)?.documentId,
       )
       const data: any = response.data || {}
+      if (activeSearchTokenRef.current !== searchResult.searchToken) return
+      if (handleReceiverMismatch(response)) return
       if (!response.success || !data.identityAuthorizationToken || !data.identityId) {
         if (response.code === "IDENTITY_CONFIRM_LOCKED") {
           toast.error("تم قفل التحقق بعد محاولات فاشلة متكررة — ابحث عن الحوالة من جديد")
@@ -1865,27 +1891,8 @@ export function RemittanceSearchPay() {
         )
         return
       }
-      const auth = {
-        token: String(data.identityAuthorizationToken),
-        identityId: String(data.identityId),
-        idempotencyKey: getOrCreatePayoutKey(searchResult),
-      }
-      setIdentityAuth(auth)
-      await loadRecipientWallet(searchResult.searchToken)
-      // Confirmation succeeded — now it's safe to reveal the stored document
-      // images. The confirmed identity decides the payout: if it differs from
-      // the card the agent was previewing, snap the display to the paid one.
-      const confirmedId = String(data.identityId)
-      const confirmedCandidate = searchResult.candidates.find((c) => String(c.identityId) === confirmedId)
-      const confirmedDoc = candidateDocument(confirmedCandidate) ??
-        (!confirmedCandidate && searchResult.identityStatus !== "ambiguous" ? searchResult.identity : undefined)
-      if (confirmedId !== selectedIdentityId) {
-        setSelectedIdentityId(confirmedId)
-      }
-      if (confirmedDoc) {
-        applyIdentityPreview(confirmedDoc)
-        setStoredDocPreviews(storedPreviews(searchResult.searchToken, confirmedDoc))
-      }
+      if (!acceptAuthorizedIdentity(data)) return
+      if (!(await loadRecipientWallet(searchResult.searchToken))) return
       setConfirmIdNumber("")
       toast.success("تم التحقق من هوية المستلم — جاهز للدفع")
     } catch (error: any) {
@@ -1900,6 +1907,10 @@ export function RemittanceSearchPay() {
     closeConfirmationOnFailure: boolean,
   ) => {
     if (!searchResult || payoutInFlightRef.current) return false
+    if (!payoutNamesMatch(searchResult.receiverName, auth.document.fullName)) {
+      blockReceiverMismatch(auth.document.fullName)
+      return false
+    }
     if (!payoutMethod || isWalletLoading) {
       toast.error('اختر طريقة استلام الحوالة حسب رغبة المستلم أولاً')
       return false
@@ -1914,9 +1925,7 @@ export function RemittanceSearchPay() {
     setIsPaying(true)
     setPaymentState("submitting")
     setPaymentMessage("جاري تنفيذ عملية الدفع...")
-    let scheduleRecovery = false
     recoveryKeyRef.current = auth.idempotencyKey
-    recoveryChecksRef.current = 0
     // Keep display data only; search/identity authorization tokens stay in memory.
     savePendingRemittance('pay', { key: auth.idempotencyKey, startedAt: Date.now(), snapshot: {
       searchToken: '', reference: searchResult.reference, networkKey: searchResult.networkKey,
@@ -1939,6 +1948,13 @@ export function RemittanceSearchPay() {
         auth.idempotencyKey
       )
 
+      if (handleReceiverMismatch(response)) {
+        clearPendingRemittance('pay')
+        recoveryKeyRef.current = null
+        setPaymentState('idle')
+        setPaymentMessage('')
+        return false
+      }
       if (response.success) {
         clearPendingRemittance('pay')
         recoveryKeyRef.current = null
@@ -1951,7 +1967,6 @@ export function RemittanceSearchPay() {
       }
 
       if (response.code === "PAYMENT_IN_PROGRESS") {
-        scheduleRecovery = true
         setPaymentState("in_progress")
         setPaymentMessage("عملية الدفع قيد المعالجة. لا تبدأ عملية جديدة؛ تحقق من النتيجة بعد قليل.")
         toast.warning("الدفع قيد المعالجة حالياً — لا تُعد المحاولة الآن، تحقق من الحوالة بعد قليل")
@@ -1986,14 +2001,12 @@ export function RemittanceSearchPay() {
       }
 
       if (hasUncertainRemittanceOutcome(response)) {
-        if (response.manualReview) recoveryChecksRef.current = MAX_AUTO_VERIFICATIONS
         setPaymentState("uncertain")
         setPaymentMessage(response.providerSucceeded
           ? 'تم الصرف لدى الشبكة، وجارٍ إكمال تسجيل العملية محاسبياً. لا تُعد الصرف.'
-          : "انتهت مهلة الاستجابة وقد تكون الحوالة صُرفت. سيتم التحقق تلقائياً من العملية الأصلية.")
+          : "انتهت مهلة الاستجابة وقد تكون الحوالة صُرفت. العملية تحتاج مراجعة الإدارة؛ لا تُعد الصرف.")
         setShowConfirmDialog(false)
-        scheduleRecovery = !response.manualReview
-        toast.warning("انتهت مهلة الاستجابة. لا تُعد الدفع؛ جارٍ التحقق من النتيجة بنفس مفتاح العملية.")
+        toast.warning("انتهت مهلة الاستجابة. لا تُعد الدفع؛ احتفظ بمرجع العملية لمراجعة الإدارة.")
         return false
       }
 
@@ -2011,27 +2024,15 @@ export function RemittanceSearchPay() {
       return false
     } catch (error: any) {
       setPaymentState("uncertain")
-      scheduleRecovery = true
-      setPaymentMessage("تعذر استلام نتيجة الصرف. جارٍ التحقق؛ لا تُعد الصرف.")
+      setPaymentMessage("تعذر استلام نتيجة الصرف. راجع الإدارة لتأكيد النتيجة؛ لا تُعد الصرف.")
       toast.error(error.message || "حدث خطأ أثناء الدفع")
       if (closeConfirmationOnFailure) setShowConfirmDialog(false)
       return false
     } finally {
       payoutInFlightRef.current = false
       setIsPaying(false)
-      if (scheduleRecovery && recoveryMountedRef.current) {
-        recoveryTimerRef.current = window.setTimeout(() => {
-          recoveryTimerRef.current = null
-          void verifyPayout(true)
-        }, VERIFICATION_DELAY_MS)
-      }
     }
   }
-
-  useEffect(() => {
-    if (paymentState !== 'uncertain' || !searchResult || payoutInFlightRef.current || recoveryTimerRef.current !== null || recoveryChecksRef.current !== 0) return
-    recoveryTimerRef.current = window.setTimeout(() => { recoveryTimerRef.current = null; void verifyPayout(true) }, VERIFICATION_DELAY_MS)
-  }, [paymentState, searchResult])
 
   const handleCandidateSelect = (identityId: string) => {
     if (!searchResult || isConfirming || isPaying) return
@@ -2050,19 +2051,22 @@ export function RemittanceSearchPay() {
     }
   }
 
-  const checkDocument = async (confirmHolder = false, choice?: PayoutDocumentChoice) => {
+  const checkDocument = async (choice?: PayoutDocumentChoice) => {
     if (!searchResult || !idNumber.trim() || isConfirming) return
-    if (confirmHolder && (!holderReviewed || !holderReview || holderReview.key !== documentKey)) return
     const number = idNumber.trim()
     setIsConfirming(true)
+    setIdentityAuth(null)
+    setPayoutMethod(null)
+    setStoredDocPreviews({ front: null, back: null })
     setDocumentCheck(null)
     try {
-      const selected = confirmHolder && holderReview ? holderReview : choice ?? (payoutDocumentChoice?.key === documentKey ? payoutDocumentChoice : undefined)
+      const selected = choice ?? (payoutDocumentChoice?.key === documentKey ? payoutDocumentChoice : undefined)
       if (choice) setPayoutDocumentChoice({ key: documentKey,documentId: choice.documentId,documentVersion: choice.documentVersion })
       const res = await apiClient.agentRemittanceIdentityLookup(searchResult.searchToken,idType,number,
-        selected ? { documentId: selected.documentId,documentVersion: selected.documentVersion,confirmHolder } : undefined)
+        selected ? { documentId: selected.documentId,documentVersion: selected.documentVersion } : undefined)
+      if (activeSearchTokenRef.current !== searchResult.searchToken) return
+      if (handleReceiverMismatch(res)) return
       if (!res.success || !res.data) {
-        if (confirmHolder) { setHolderReview(null); setHolderReviewed(false) }
         setPayoutDocumentChoice(null); setDocumentChoices(null); setDocumentChoiceId('')
         toast.error(res.message || 'تعذر التحقق من الوثيقة'); return
       }
@@ -2072,20 +2076,12 @@ export function RemittanceSearchPay() {
         hasFrontImage?: boolean; hasBackImage?: boolean; candidates?: PayoutDocumentChoice[] }
       if (presentDocumentReview(data)) return
       setDocumentChoices(null); setDocumentChoiceId('')
-      setHolderReview(null)
-      setHolderReviewed(false)
+      setReceiverMismatch(null)
       identityImages.reset()
       if (data.outcome === 'existing' && data.document) {
-        const document = data.document
-        setSearchResult(current => current?.searchToken === searchResult.searchToken ? { ...current, identityStatus: 'existing', identity: document, candidates: [], canCollectNew: true } : current)
-        setForceCollect(false)
-        setSelectedIdentityId('')
-        if (!data.identityAuthorizationToken || !data.identityId) throw new Error('Missing identity authorization')
-        setIdentityAuth({ token: data.identityAuthorizationToken,identityId: data.identityId,idempotencyKey: getOrCreatePayoutKey(searchResult) })
-        await loadRecipientWallet(searchResult.searchToken)
-        setStoredDocPreviews(storedPreviews(searchResult.searchToken,document))
+        if (!acceptAuthorizedIdentity(data)) return
+        if (!(await loadRecipientWallet(searchResult.searchToken))) return
         setConfirmIdNumber('')
-        applyIdentityPreview(document)
       } else {
         if (data.outcome !== 'upload_required') throw new Error('Unexpected document response')
         setIssueDate('')
@@ -2099,6 +2095,7 @@ export function RemittanceSearchPay() {
 
   const handlePaySubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (receiverMismatch) return
     if (paymentUnresolved || payoutInFlightRef.current || paymentState === 'failed') return
     if (!searchResult || !flow) return
     if (flow.blocked) {
@@ -2135,7 +2132,7 @@ export function RemittanceSearchPay() {
   }
 
   const handleConfirmPay = async (prepareOnly = false) => {
-    if (!searchResult || !flow || flow.blocked || authorizationInFlightRef.current) return
+    if (!searchResult || !flow || flow.blocked || receiverMismatch || authorizationInFlightRef.current) return
     if (
       flow?.upload &&
       (!documentChecked || !hasRequiredImages ||
@@ -2170,6 +2167,8 @@ export function RemittanceSearchPay() {
           } : {}),
         })
         const uploadPayload: any = uploadRes.data || uploadRes
+        if (activeSearchTokenRef.current !== searchResult.searchToken) return
+        if (handleReceiverMismatch(uploadRes)) return
         if (uploadRes.success && presentDocumentReview(uploadPayload)) {
           setShowConfirmDialog(false)
           return
@@ -2182,13 +2181,8 @@ export function RemittanceSearchPay() {
           setShowConfirmDialog(false)
           return
         }
-        auth = {
-          token: String(uploadToken),
-          identityId: String(uploadPayload.identityId || ""),
-          idempotencyKey: getOrCreatePayoutKey(searchResult),
-        }
-        setIdentityAuth(auth)
-        await loadRecipientWallet(searchResult.searchToken)
+        auth = acceptAuthorizedIdentity(uploadPayload)
+        if (!auth || !(await loadRecipientWallet(searchResult.searchToken))) return
       }
       if (!auth) {
         toast.error("يجب التحقق من هوية المستلم قبل الدفع")
@@ -2215,10 +2209,6 @@ export function RemittanceSearchPay() {
       toast.warning("تحقق من نتيجة عملية الدفع الحالية قبل بدء بحث جديد")
       return
     }
-    if (recoveryTimerRef.current !== null) {
-      window.clearTimeout(recoveryTimerRef.current)
-      recoveryTimerRef.current = null
-    }
     setInputRemittanceId("")
     walletLookupRef.current++
     setIsWalletLoading(false)
@@ -2226,8 +2216,7 @@ export function RemittanceSearchPay() {
     setPayResult(null)
     setPayoutMethod(null)
     setIdNumber("")
-    setHolderReview(null)
-    setHolderReviewed(false)
+    setReceiverMismatch(null)
     setDocumentChoices(null); setDocumentChoiceId(''); setPayoutDocumentChoice(null)
     setIdType("national")
     setIssueDate("")
@@ -2262,7 +2251,35 @@ export function RemittanceSearchPay() {
   if (searchResult) {
     return (
       <>
-        {identityAuth && searchResult.wallet && !paymentUnresolved && (
+        {receiverMismatch && (
+          <Alert ref={receiverMismatchRef} tabIndex={-1} variant="destructive" className="mb-4">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertTitle>اسم صاحب الهوية لا يطابق اسم مستلم الحوالة</AlertTitle>
+            <AlertDescription className="space-y-3">
+              <p>تم إيقاف الصرف النقدي والإيداع في المحفظة. تطابق رقم الجوال أو وجود محفظة لا يثبت أن صاحب الهوية هو المستلم.</p>
+              <div className="grid gap-3 rounded-lg border bg-background p-3 sm:grid-cols-2">
+                <div><p className="text-sm text-muted-foreground">اسم مستلم الحوالة</p><p className="font-semibold">{receiverMismatch.receiverName}</p></div>
+                <div><p className="text-sm text-muted-foreground">اسم صاحب الهوية</p><p className="font-semibold">{receiverMismatch.holderName}</p></div>
+              </div>
+              <p>استخدم هوية المستلم الصحيح. إذا كان اسم المستلم في الحوالة غير صحيح، اطلب تصحيحه لدى جهة الإرسال ثم ابحث عن الحوالة مجدداً.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={() => {
+                  setReceiverMismatch(null)
+                  setIdentityAuth(null)
+                  setIdNumber('')
+                  setConfirmIdNumber('')
+                  setSelectedIdentityId('')
+                  setDocumentCheck(null)
+                  setPayoutDocumentChoice(null)
+                  setForceCollect(true)
+                  setSearchResult(current => current ? { ...current, identityStatus: 'new', identity: undefined, candidates: [], wallet: undefined } : current)
+                }}>التحقق من هوية أخرى</Button>
+                <Button type="button" variant="outline" onClick={handleReset}>الرجوع للبحث</Button>
+              </div>
+            </AlertDescription>
+          </Alert>
+        )}
+        {identityLocked && !receiverMismatch && searchResult.wallet && !paymentUnresolved && (
           <div className={`mb-4 rounded-lg border p-3 text-sm ${searchResult.wallet.status === 'eligible' ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'bg-muted/40'}`}>
             {searchResult.wallet.status === 'eligible'
               ? <>المستلم لديه محفظة مطابقة للهوية <span dir="ltr">{searchResult.wallet.maskedMobile}</span>. اختر الإيداع في المحفظة أو الصرف النقدي عند تأكيد الدفع.</>
@@ -2297,8 +2314,8 @@ export function RemittanceSearchPay() {
             <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1" aria-live="polite">
                 <p>{paymentMessage}</p>
-                {paymentUnresolved && recoveryChecksRef.current >= MAX_AUTO_VERIFICATIONS && (
-                  <p className="text-sm">توقف التحقق التلقائي. استخدم «التحقق من نتيجة الدفع» لمتابعة العملية الحالية يدوياً.</p>
+                {paymentUnresolved && (
+                  <p className="text-sm">لا تتم إعادة الصرف أو الاستعلام لدى الشبكة تلقائياً. راجع الإدارة؛ يمكنك متابعة الحالة المسجلة لدى الخادم يدوياً.</p>
                 )}
               </div>
               {paymentUnresolved && recoveryKeyRef.current && (
@@ -2341,7 +2358,7 @@ export function RemittanceSearchPay() {
           canCollectNew={Boolean(searchResult.canCollectNew)}
           onToggleCollectMode={() => {
             setDocumentCheck(null)
-            setPayoutDocumentChoice(null); setDocumentChoices(null); setDocumentChoiceId(''); setHolderReview(null); setHolderReviewed(false)
+            setPayoutDocumentChoice(null); setDocumentChoices(null); setDocumentChoiceId(''); setReceiverMismatch(null)
             identityImages.reset()
             setIdNumber('')
             setIdentityAuth(null)
@@ -2385,41 +2402,14 @@ export function RemittanceSearchPay() {
               <Button type="button" variant="outline" disabled={isConfirming} onClick={() => { setDocumentChoices(null); setDocumentChoiceId(''); setPayoutDocumentChoice(null) }}>إلغاء</Button>
               <Button type="button" disabled={!documentChoiceId || isConfirming} onClick={() => {
                 const choice = documentChoices?.candidates.find(candidate => candidate.documentId === documentChoiceId)
-                if (choice) void checkDocument(false,choice)
+                if (choice) void checkDocument(choice)
               }}>{isConfirming ? 'جاري التحقق...' : 'اختيار الوثيقة والمتابعة'}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
 
-        <Dialog open={Boolean(holderReview && holderReview.key === documentKey)} onOpenChange={open => {
-          if (!open && !isConfirming) { setHolderReview(null); setHolderReviewed(false) }
-        }}>
-          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" dir="rtl">
-            <DialogHeader>
-              <DialogTitle>تأكيد مطابقة صاحب الوثيقة لمستلم الحوالة</DialogTitle>
-              <DialogDescription>الاسم المسجل يختلف عن اسم مستلم الحوالة. راجع أصل الوثيقة وصورها قبل المتابعة. لن تتغير بيانات الوثيقة أو المحفظة.</DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div><p className="text-sm text-muted-foreground">اسم صاحب الوثيقة</p><p className="font-semibold">{holderReview?.holderName}</p></div>
-              <div><p className="text-sm text-muted-foreground">اسم مستلم الحوالة</p><p className="font-semibold">{holderReview?.receiverName}</p></div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {holderReview?.previews.front && <a href={holderReview.previews.front} target="_blank" rel="noreferrer"><img src={holderReview.previews.front} alt="الوجه الأمامي للوثيقة" className="max-h-64 w-full object-contain" /></a>}
-              {holderReview?.previews.back && <a href={holderReview.previews.back} target="_blank" rel="noreferrer"><img src={holderReview.previews.back} alt="الوجه الخلفي للوثيقة" className="max-h-64 w-full object-contain" /></a>}
-            </div>
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" checked={holderReviewed} disabled={isConfirming} onChange={event => setHolderReviewed(event.target.checked)} />
-              <span>راجعت أصل الوثيقة وأؤكد أن صاحبها هو مستلم الحوالة</span>
-            </label>
-            <DialogFooter className="gap-2">
-              <Button type="button" variant="outline" disabled={isConfirming} onClick={() => { setHolderReview(null); setHolderReviewed(false); setPayoutDocumentChoice(null) }}>إلغاء واستخدام وثيقة أخرى</Button>
-              <Button type="button" disabled={!holderReviewed || isConfirming} onClick={() => void checkDocument(true)}>{isConfirming ? 'جاري التحقق...' : 'تأكيد المطابقة والمتابعة'}</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
         <PayConfirmDialog
-          open={showConfirmDialog}
+          open={showConfirmDialog && identityLocked && !receiverMismatch}
           onOpenChange={(open) => {
             if (!open && isPaying) return
             setShowConfirmDialog(open)
